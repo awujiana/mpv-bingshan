@@ -8,6 +8,13 @@
 
 ## [未发布]
 
+### 修复（v1.0.16）：中日双语字幕不得被压成同一字号
+
+- `uosc_subtitle_style.lua` **v1.0.15 → v1.0.16**。用户对照截图显示：脚本自动适配后中文与日语对白变成同一字号且几乎贴在一起；点「恢复默认」后字幕组自带的「中文大、日文小、两行有行距」正常。根因是 v1.0.9 的共享 ASS `Fontsize` / `PlayResY` 是解码器级项，会改写整张样式表并把两轨一起位移，同时吃掉 `secondary-sub-scale`。
+- 识别为中日双语后置 per-file `bilingual_preserve`：关闭共享 `Fontsize` / `PlayResY` / 黑边贴合。双轨交给 mpv 原生 `sub-pos`（中文 75 / 日语 100）与 `secondary-sub-scale`（默认 0.8）分开；单轨双语完全保留 ASS 原 Style 字号与 `\N` 行距。语言识别新增「简体中文 / 日本語 / Chinese / Japanese」等 title 写法；单轨可由 Style 名或对白「假名+汉字」兜底识别，并撤回已写的共享覆盖。
+- 新增单测 **T61**（双轨 title 识别、原生日语缩放、无共享覆盖、单轨多 Style 不压平、文本兜底清场）；单测 446 → **458 条全绿**。`tools/sub-style-mkv-fixture.py` 支持 TrackLanguage（`lang=`），`tools/sub-style-probe-tracks.lua` 新增 `MODE=bilingual`，E2E 新增第 **5n** 组（7 条）；全套真机 E2E 14 组、**332 条 PASS**（独立仓库 325 条）。
+- 对外 API 版本仍为 `1.0.0`，不新增字段或动作；架构文档新增 §24。
+
 ### 修复（v1.0.15）：对话字幕不得越过画面边界
 
 - `uosc_subtitle_style.lua` **v1.0.14 → v1.0.15**。用户截图报障「对话字幕有一部分在视频外了」：960×540 截图里底部对白从 `y=518` 延伸到 `y=539`，末两行仍有 177~182 个近白像素，字形下半截被画面下边缘直接截断，顶部 signs 完整。这不是「没进黑边」，而是 `\pos` 对白盒底越过了视频帧。
