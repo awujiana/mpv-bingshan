@@ -1,36 +1,18 @@
 <div align="center">
 
-<!-- badges:start -->
-<p align="center">
-  <a href="LICENSE"><img alt="协议 AGPL-3.0" src="https://img.shields.io/badge/%E5%8D%8F%E8%AE%AE-AGPL--3.0-blue?style=flat"></a>
-  <a href="https://github.com/awujiana/mpv-bingshan"><img alt="平台 Lua" src="https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-Lua-black?style=flat&logo=lua&logoColor=white"></a>
-  <a href="https://github.com/awujiana"><img alt="作者 awujiana" src="https://img.shields.io/badge/%E4%BD%9C%E8%80%85-awujiana-orange?style=flat"></a>
-  <a href="https://github.com/awujiana/mpv-bingshan"><img alt="状态 维护中" src="https://img.shields.io/badge/%E7%8A%B6%E6%80%81-%E7%BB%B4%E6%8A%A4%E4%B8%AD-green?style=flat"></a>
-  <a href="https://github.com/awujiana/mpv-bingshan"><img alt="AI辅助生成 是" src="https://img.shields.io/badge/AI%E8%BE%85%E5%8A%A9%E7%94%9F%E6%88%90-%E6%98%AF-orange?style=flat"></a>
-</p>
+[![协议](https://img.shields.io/badge/协议-AGPL--3.0-blue)](LICENSE)
+[![语言](https://img.shields.io/badge/语言-简体中文-blueviolet)](https://zh.wikipedia.org/wiki/中文)
+[![平台](https://img.shields.io/badge/平台-mpv%20%3E%3D%200.41-orange)](https://mpv.io)
+[![作者](https://img.shields.io/badge/作者-awujiana-orange)](https://github.com/awujiana)
 
-<p align="center">
-  <a href="https://github.com/awujiana/mpv-bingshan/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/awujiana/mpv-bingshan?style=flat"></a>
-  <a href="https://github.com/awujiana/mpv-bingshan/issues"><img alt="Issues" src="https://img.shields.io/github/issues/awujiana/mpv-bingshan?style=flat"></a>
-</p>
-<!-- badges:end -->
+[![Release](https://img.shields.io/github/v/release/awujiana/uosc_subtitle_style)](https://github.com/awujiana/uosc_subtitle_style/releases)
+[![Stars](https://img.shields.io/github/stars/awujiana/uosc_subtitle_style?style=flat-square)](https://github.com/awujiana/uosc_subtitle_style/stargazers)
+[![Issues](https://img.shields.io/github/issues/awujiana/uosc_subtitle_style)](https://github.com/awujiana/uosc_subtitle_style/issues)
 
-<h1>冰山 MPV 配置</h1>
-<h2>mpv-bingshan</h2>
+<h1>MPV 内封字幕样式快速切换</h1>
+<h2>uosc_subtitle_style</h2>
 
-<strong>一套开箱即用的 Windows mpv 配置：uosc 菜单、双语字幕分轨样式、弹幕与职员表、静默自更新</strong>
-
-<!-- language-nav:start -->
-<p align="center">
-  <a href="README.md"><img alt="简体中文 当前" src="https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-%E5%BD%93%E5%89%8D-2ea44f?style=flat"></a>
-  <img alt="繁體中文 待补" src="https://img.shields.io/badge/%E7%B9%81%E9%AB%94%E4%B8%AD%E6%96%87-%E5%BE%85%E8%A1%A5-lightgrey?style=flat">
-  <img alt="English 待补" src="https://img.shields.io/badge/English-%E5%BE%85%E8%A1%A5-lightgrey?style=flat">
-</p>
-
-<p align="center">
-  <sub>文档 / Docs：<a href="#sec-11">文档索引</a> · <a href="CONTRIBUTING.md">贡献指南</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="#sec-12">多语言支持</a></sub>
-</p>
-<!-- language-nav:end -->
+<strong>基于 uosc 菜单，主 / 次字幕（双语）分轨管理 · v1.0.17</strong>
 
 </div>
 
@@ -44,347 +26,436 @@
 
 - [🚀 项目简介](#sec-1)
 - [✨ 核心特色](#sec-2)
-- [📷 展示图](#sec-3)
+- [🆕 v1.0.6 – v1.0.17 更新要点](#sec-15)
+- [🖼 展示图](#sec-3)
 - [📦 安装 / 快速开始](#sec-4)
 - [🎮 使用说明](#sec-5)
-- [🔗 脚本仓库索引](#sec-6)
-- [🖋 内封字幕样式切换](#sec-7)
-- [🔄 脚本自更新](#sec-8)
-- [🧪 测试与门禁](#sec-9)
-- [⚠ 注意事项](#sec-10)
-- [📖 文档](#sec-11)
-- [🌐 多语言支持](#sec-12)
-- [💬 反馈建议](#sec-13)
-- [🙏 参考与致谢](#sec-14)
-- [🔗 关联仓库](#sec-15)
-- [📮 作者联系方式](#sec-16)
-- [📄 开源协议](#sec-17)
+- [⚙ 配置项](#sec-6)
+- [⚠ 注意事项](#sec-7)
+- [🧪 测试](#sec-8)
+- [📄 文档](#sec-9)
+- [💬 反馈建议](#sec-10)
+- [🙏 参考与致谢](#sec-11)
+- [🔗 关联仓库](#sec-12)
+- [📮 作者联系方式](#sec-13)
+- [📄 开源协议](#sec-14)
 
 ---
 
 <a id="sec-1"></a>
 ## 🚀 项目简介
 
-**冰山 MPV 配置**（`awujiana/mpv-bingshan`）是一套面向 Windows 的 [mpv](https://mpv.io) 播放器配置，由 **awujiana** 维护，建立在 [dyphire/mpv-config](https://github.com/dyphire/mpv-config) 的上游基础之上。
+**uosc_subtitle_style** 是一个 mpv Lua 脚本，让你在播放途中通过 uosc 菜单一键调整**内封（内嵌）字幕**的样式：位置、缩放、字体、字号、粗体、主色、描边粗细与描边颜色。不需要记命令行属性，不需要重载字幕，点几下菜单即可。
 
-把本仓库内容放进 `mpv.exe` 同目录的 `portable_config/` 文件夹即可生效；也可以放到 mpv 默认配置路径 `%APPDATA%/mpv/` 下全局生效。使用 `portable_config` 时会覆盖全局配置方案。
+它要解决的真问题有三个：
 
-本项目要解决的三件事：
-
-1. **开箱即用**。GitHub `main` 分支是生成出来的**干净配置树**：不含 Git 元数据、视频、日志与运行时 json，两个 submodule 已展开成实体脚本文件，下载 zip 解压即可用（早期版本 zip 里这两个目录是空的）。
-2. **内封字幕能改样式**。mpv 对带 `\pos` 的内封 ASS 字幕豁免大部分样式属性；本项目用 `sub-ass-style-overrides` 改写 ASS 样式表，配合主 / 次分轨模型、黑白预设与上下黑边贴合，做到真正可见、可微调、可持久化。
-3. **脚本能自己更新，且绝不降级**。公共自更新模块以文件头 `-- @version:` 为本地版本依据，同版本不更新、本地更新时禁止降级，绝不覆盖本地改动。
+1. **内封字幕改样式会卡住**。mpv 的 `sub-reload` 与解码器重建会让已消费的字幕包丢失——外挂字幕因为 `sub_preload` 全量重载而侥幸无恙，**内封字幕必然中招**（表现为「字幕定住一句不跳」）。本脚本的核心工程约束就是**绝不轻易重建解码器**：位置/缩放走属性即时生效；字体/字号/描边在已是 `force` 时只写属性 + 一次 OSD 微扰；只有进出 `force` 的瞬间才允许重建一次。
+2. **双语字幕（双轨）没有分轨样式通道**。mpv 的字体系列属性是单份值，主/次解码器共享。本脚本采用「编辑目标」制：菜单顶部切换主字幕/次字幕，样式区只作用于目标轨，另一轨恢复原样（各自的记忆保留，切回即恢复）。位置与缩放则是两轨完全独立的属性，并带**自动避让**（两轨至少相差一档，不重叠）。
+3. **预设改色容易误伤原版字幕**。载入时可自动套用预设样式（白字/标准描边），但仅当字幕本身是彩色的才动；**双语字幕（双轨）默认保持原样不改颜色**——两条都是可配置、可热切换的。
 
 <a id="sec-2"></a>
 ## ✨ 核心特色
 
-| 能力 | 说明 |
+| 功能 | 说明 |
 | --- | --- |
-| uosc 中文菜单 | 控制栏 / 右键菜单全部中文化，脚本功能统一由 `script-message-to` 暴露 |
-| 内封字幕样式切换 | 位置、缩放、字体、字号 ±1px、粗体、主色、描边；主 / 次字幕**分轨独立**、自动避让不重叠 |
-| 字幕自动黑白预设 | 彩色 / 灰色 / 内封非标准配色自动套用；**全部内封字幕轨**逐轨检查；双语双轨默认保持原样 |
-| 上下黑边贴合 | 检测视频**内嵌**黑条，把主 / 次对白分别放进下 / 上黑边，按较薄一侧自适应字号，不遮挡画面 |
-| 对外 API | 字幕样式与职员表脚本都提供 `user-data` 状态广播 + 请求-响应 + 白名单动作转发 |
-| 弹幕与职员表 | 弹弹play 弹幕、Bangumi 职员表 / 角色介绍 / 封面简介 / 制作评分 |
-| 静默自更新 | 单文件跟 Release、目录走 git 仅快进；异步不阻塞播放，失败自动回滚，不留 `.bak` |
-| 完整门禁 | 222 个 Lua 文件语法检查、458 项字幕脚本单测、conf 静态门禁、14 组真机 E2E + 变异测试 |
+| 位置一键切换 | 原位 / 上移 / 中下 / 中部 / 中上 / 顶部 六档预设，另支持 ±1% 微调（v1.0.11 由 5% 改 1%）与整体缩放 |
+| 主 / 次字幕分轨 | 菜单顶部切换编辑目标；位置/缩放/字体/字号/描边分轨生效，另一轨恢复原样 |
+| 位置自动避让 | 两轨 `sub-pos` 至少相差 `pos_min_gap`（默认 25），目标轨设新位置时另一轨自动让位 |
+| 字体选择器 | 枚举本机全部 sfnt/TTC 字体（含 CJK 标记），懒加载 + 签名缓存，支持重新扫描 |
+| 样式覆盖 | 字体、字号（720p 等效像素）、粗体、主色、描边粗细、描边颜色 |
+| 预设样式 | 载入时自动套用；仅彩色字幕生效（主色或描边任一为彩即算）、双语（双轨）默认跳过；可改可存可恢复出厂 |
+| 彩色预设不串台 | 自动套用预设只对彩色字幕生效；切到黑白字幕自动恢复该字幕原样，不继承上个彩色视频的预设（内封/外挂均适用） |
+| 中日双语布局 | 双轨按语言识别为一中一日时，日文轨自动置底 + 缩小（默认 ×0.8）、中文轨在其上；带 `\pos` 的注释幕样式/位置不变 |
+| 样式检测报告 | 载入后自动解析外挂 ASS / 内封字幕配色，左上角报告「已套用 / 保持原样 / 双语跳过」及原因 |
+| `\pos` 内封 ASS 也能改 | 字体 / 主色 / 描边色写进 `sub-ass-style-overrides` 改写 ASS 样式表本身；缩放与字号折成 `Fontsize` |
+| 字号 ±1px 微调 | 连续点击精准加减字号，边界有提示；黑边贴合时的放大值自动存进全局预设 |
+| 上下黑边贴合 | 检测视频**内嵌**黑条，主 / 次对白分别放进下 / 上黑边，按较薄一侧自适应字号，不遮挡画面 |
+| 全内封轨检查 | 逐轨检测所有内封字幕（示例 MKV 有 42 条）；切到未检查过的轨自动重检；非标准配色一律套黑白预设 |
+| 对外 API | `user-data` 状态广播 + 请求-响应 + 白名单动作转发，供其它脚本 / `input.conf` 集成 |
+| 状态持久化 | 当前样式跨文件、跨重启记忆（`persist=yes`，数据文件在 mpv 配置目录） |
+| 无 uosc 降级 | 未检测到 uosc 时菜单降级为位置循环切换 + OSD 文本列表 |
+
+<a id="sec-15"></a>
+## 🆕 v1.0.6 – v1.0.17 更新要点
+
+| 版本 | 关键变更 |
+| --- | --- |
+| v1.0.6 | 修复颜色命令里的裸 `#RRGGBB` 被 mpv 当注释吞掉；`sub-ass-style-overrides` 让带 `\pos` 的顶部字幕 / signs 也能换字体转黑白；识别灰色字幕 `#8B8B8B`；主色候选加入黑色与灰阶；菜单点击后保持打开并刷新选中态 |
+| v1.0.7 | 上下**内嵌黑边**贴合，主 / 次对白分别进下 / 上黑边；`sub-margin-y` 取整并在关闭 / 切文件时显式还原 |
+| v1.0.8 | **所有内封字幕轨都要被检查**：`sid` / `secondary-sid` 切到未检查轨自动重检；内封除标准白字黑边外一律套用黑白预设，不再依赖窄颜色判据 |
+| v1.0.9 | 修复「下移 / 整体缩放无效」：真机证实带 `\pos` 的内封 ASS 对 `sub-pos` / `sub-scale` / `sub-font-size` 全部豁免，缩放与字号改走 `Fontsize`；新增 ±1px 字号微调并存入全局预设；纯 Python 生成最小 Matroska 夹具做真机回归 |
+| v1.0.10 | 上下黑边双对话字幕字号自适应判据（较薄黑边决定倍率、上下同倍率、不溢出）；新增对外 API v1.0.0（状态广播 / 请求-响应 / 白名单转发）；单测扩到 328 条 |
+| v1.0.11 | 修复「内封字幕点下移没反应 / 对话轨道字幕没进黑边」：真机证实 `\pos` explicit ASS 唯一能改 Y 的通道是覆盖 `[Script Info]` 的 `PlayResY`，据此把微调与黑边贴合折成 `ratio` 写进 `PlayResY` 并用 `Fontsize` 反补字号；步长 5% → 1%；新增可关闭的左上角报告（`show_report` / `report-toggle`）；API 快照补 7 个字段、白名单补 2 个动作；单测扩到 373 条 |
+| v1.0.12 | 修复「切换内封字幕轨后字号不匹配」：`Fontsize=` / `PlayResY=` 是按当前轨 ASS 头算的绝对值，现按各轨原生字号占比 `base_fontsize / playres_y` 反解补偿，切轨 / 切 `sid` 都重算；「多行对白最下面一行被裁切」：字号基准只取 `Default`（最下行对白），行数另计进整块盒高做限缩并钳住盒底；「点编辑目标后自动适配的字体恢复默认」：`auto` 样式随编辑目标迁移，不再打回 baseline；单测扩到 388 条 |
+| v1.0.13 | 修复「有黑边的视频关掉后再开无黑边视频，字幕仍在黑边里、字号也没切回基线」：`end-file` 立刻剔除 `sub-ass-style-overrides` 里本脚本写入的 `PlayResY` / `Fontsize` 绝对值，并复位遗留的重试 / 行数重排定时器；修复「切换内封 / 外挂字幕（含切回来）不重新检测」：改为任何 `sid` / `secondary-sid` 变化都先清自动预设再重检；左上角报告不再刷「内封字幕轨：共 N 条，已检查 M 条」，逐轨进度改由 API `state.internal_tracks` 输出；单测 406 条、真机 E2E 275 条 |
+| v1.0.14 | 「保持原样」（标准白字黑边 / 双语不改色等未套用预设）的左上角检测报告**默认不再弹出**——常用片源每次切轨都刷这行很干扰观看。新增 conf `show_keep_original=no`（设 `yes` 恢复），与总开关 `show_report` 是「与」关系；套用了预设仍照常显示。API 快照新增 `runtime.show_keep_original` / `runtime.last_report_show`；单测 406 → 412 条 |
+| v1.0.15 | 修复用户截图报障「**对话字幕有一部分在视频外了**」：真机复现 `sub-pos=110 → ratio 1.106` 时底部 `\pos` 对白只剩 5 行像素、`≥120` 时整条消失在视频外。根因是 `PlayResY` 位移通道的手动分支旧上限 `2.0` 放任把字幕推出画面。新增 conf `ass_pos_shift_max=1.06`，手动 1% 微调 / pos 预设 / 黑边贴合反解三条来源统一钳位；到上限继续点下移明确提示；API 快照新增只读 `ass_y_limit`。新增真机探针 `sub-style-probe-bounds.lua` + E2E 第 5m 组（带 / 不带内嵌黑边两夹具，按像素数 / 盒高 / 帧边界三重判据识破「贴边裁切」）+ 单测 T60；单测 412 → 446 条 |
+| v1.0.16 | 修复「**中日双语字幕被自动转成同字号、两行贴在一起**」：共享 ASS `Fontsize` / `PlayResY` 会把字幕组原本「中文大、日文小」的层级压平。识别为中日双语后关闭这两个共享通道：双轨交给 mpv 原生 `secondary-sub-scale`（默认 0.8）缩小日语、`sub-pos`（默认差 25%）拉开距离；单轨双语从 Style 名或对白里的假名+汉字识别，完全保留 ASS 原始字号与行距。轨道标题新增「简体中文 / 日本語」等非 ISO 语言码识别；单测 446 → 458 条 |
+| v1.0.17 | 修复「**内封字幕本来就是正确的白字黑边，却被套用预设**」：片头第一句常是带 `\fad` 的职员表，检测在淡入中采样只采到描边混色像素，把标准白字黑边误判成彩色。现带 `\fad(` / `\fade(` 的事件不采样，等干净对白再检；连续跳过 3 次后照常采样（每句 `\fad` 的彩色字幕仍能转黑白）。修复「**左上角报告与其他消息堆显示**」：报告改走脚本私有 `osd-overlay`（`\an7` 左上角），不再 `show-text`、不再临时改全局 `osd-align-*`，与其它消息互不顶掉 / 堆叠；单测 458 → 466 条 |
+
+> 若你的 mpv 仍显示旧的「非彩色字幕，保持原样」文案，说明内存里跑的是被自更新器降级过的 v1.0.5 —— **完全退出并重启播放器**。自更新器以文件头 `-- @version:` 判定本地版本，同版本不更新、本地更新时禁止降级。
 
 <a id="sec-3"></a>
-## 📷 展示图
+## 🖼 展示图
 
-![主界面](https://cdn.jsdelivr.net/gh/dyphire/PicGo/img/2023/11/03/image-20231103224421000.png)
+![uosc 字幕样式菜单](https://img.meituan.net/content/50ff6c2b3c5bbe2b66cc363ac948bc85356475.png)
 
-![菜单](https://cdn.jsdelivr.net/gh/dyphire/PicGo/img/2023/11/03/image-20231103224540075.png)
+![位置预设](https://img.meituan.net/content/1e35c10e718a0c79f640fa255e3b1115376117.png)
 
-![字幕与菜单](https://cdn.jsdelivr.net/gh/dyphire/PicGo/img/2023/11/03/image-20231103224557019.png)
+![字体选择器](https://img.meituan.net/content/736a4a418027744a4cf2f8e23b2f233f429096.png)
 
-| 拼音搜索（支持首字母） | 字幕下载 |
-| --- | --- |
-| ![拼音搜索](https://cdn.jsdelivr.net/gh/dyphire/PicGo/img/2023/11/03/image-20231103224614449.png) | ![字幕下载](https://cdn.jsdelivr.net/gh/dyphire/PicGo/img/2023/11/03/image-20231103224721066.png) |
+![颜色与描边](https://img.meituan.net/content/7856c0c121fb14cee2286b83d5d1772d417958.png)
+
+![中日双语布局：中文在上、日文置底缩小](https://img.meituan.net/content/049ea738320986af80c11bcc7e461259322402.png)
+
+---
 
 <a id="sec-4"></a>
 ## 📦 安装 / 快速开始
 
-1. 从 [Releases / 仓库 main](https://github.com/awujiana/mpv-bingshan) 下载 zip 并解压。
-2. 把解压得到的 `portable_config/` 放到 `mpv.exe` 同目录（或把内容放进 `%APPDATA%/mpv/`）。
-3. 启动 mpv。`ALT+Q` 呼出字幕样式菜单，控制栏「字幕样式」按钮等价。
+<details open>
+<summary><strong>方式一：直接拖文件（推荐）</strong></summary>
 
-> [!IMPORTANT]
-> 自行编辑配置文件时，**编码必须为 UTF-8、换行符必须为 Unix LF**，否则 mpv 可能无法识别。
-> `mpv.conf` 的 `script-opts` 配置**不支持行尾注释**：`key=value  # 注释` 会把整段当值，
-> 注释必须独立成行（仓库里有静态门禁复算这一点）。
+把本仓库 `scripts/` 文件夹里的 `uosc_subtitle_style.lua`，拖进 mpv 配置目录的 `scripts/` 文件夹：
 
-**开箱即用发布副本**由 `tools/publish-mpv-bingshan.py` 生成与校验，文件内容直接从 git object DB 读取，与仓库 blob 字节一致（UTF-8 + LF），不会被 Windows CRLF 污染：
-
-```bash
-/c/Python314/python.exe tools/publish-mpv-bingshan.py export <目标目录>  # 纯文件副本
-/c/Python314/python.exe tools/publish-mpv-bingshan.py index              # 重写索引为发布树
-/c/Python314/python.exe tools/publish-mpv-bingshan.py verify             # 校验无排除项/无 gitlink
+```text
+portable_config/                  ← mpv 配置目录（便携版在 mpv.exe 旁；
+├── scripts/                         标准版在 ~/.config/mpv/）
+│   └── uosc_subtitle_style.lua  ← 拖到这里
+└── script-opts/
+    └── uosc_subtitle_style.conf ← 可选：不放则全部用内置默认值
 ```
 
-排除清单：`.gitattributes` / `.gitignore` / `.gitmodules` / `.workbuddy-ai` / 视频文件 / 日志 / `danmaku-search-history` / 运行时 json；`scripts/uosc_danmaku` 与 `scripts/uosc_staff_credits` 两个 gitlink 展开成实体文件。
+> [!IMPORTANT]
+> 拖的是 `scripts/` **里面的那个 `.lua` 文件**，不要把整个 `scripts` 文件夹再套一层
+> （`scripts/scripts/` 这种嵌套 mpv 不会加载）。
+
+</details>
+
+<details>
+<summary><strong>方式二：从 Releases 下载</strong></summary>
+
+前往 [Releases](https://github.com/awujiana/uosc_subtitle_style/releases) 下载最新版的两个**直接文件**（不打包 zip）：
+`uosc_subtitle_style.lua` 放进 `scripts/`、`uosc_subtitle_style.conf` 放进 `script-opts/`。
+`version.json` 是同一版本的机器可读清单，供脚本化安装与版本比对使用。
+
+</details>
+
+### 绑定按键（可选）
+
+在 `input.conf` 里加一行，即可一键呼出字幕样式菜单：
+
+```conf
+ALT+Q script-message-to uosc_subtitle_style open-menu    # 字幕样式菜单
+```
+
+### 运行依赖
+
+- **mpv ≥ 0.41**（用到 `secondary-sub-pos` 等分轨属性，低版本无此属性）。
+- **uosc**（[tomasklaen/uosc](https://github.com/tomasklaen/uosc)）：菜单由它渲染。
+  没装 uosc 也能用——自动降级为位置循环切换。
 
 <a id="sec-5"></a>
 ## 🎮 使用说明
 
-### mpv 客户端
+### uosc 菜单
 
-mpv 没有官方发布的客户端，官网列有推荐的第三方编译版：[mpv.io/installation](https://mpv.io/installation)。Windows 上推荐 [shinchiro 版](https://github.com/shinchiro/mpv-winbuild-cmake/releases)、[zhongfly 每日构建](https://github.com/zhongfly/mpv-winbuild/releases) 或 [dyphire 修改版构建](https://github.com/dyphire/mpv-winbuild/releases)；成熟前端可选 [mpv.net](https://github.com/mpvnet-player/mpv.net)。浏览器调用可用 [mpv-handler](https://github.com/akiirui/mpv-handler) 配合 [play-with-mpv](https://greasyfork.org/zh-CN/scripts/416271-play-with-mpv)，单实例用 [umpv-go](https://github.com/zhongfly/umpv-go)。完整链接表见[脚本仓库索引](docs/script-repositories.md#二上游与第三方仓库)。
+呼出菜单后，顶部是**编辑目标**（主字幕 / 次字幕），下面是位置预设、缩放、字体、字号、
+粗体、主色、描边、预设样式等区。所有修改即时生效并写入记忆；次字幕加载与否自动决定
+「次字幕」项是否可点。
 
-> [!NOTE]
-> 全局键位说明：上游 wiki 称「静态键位已被 `input-default-bindings=no` 屏蔽」，但本地 `input.conf`
-> 为大量脚本**重写了中文菜单化键位**，不能按 wiki 的默认键位使用。逐条差异见
-> [脚本仓库索引 · 归属勘误](docs/script-repositories.md#四归属勘误)。
+### 命令消息（script-message）
 
-### 着色器与脚本
+所有功能都可以用 `script-message-to uosc_subtitle_style <消息> [参数]` 驱动，
+方便自绑按键或接入其它菜单：
 
-本配置涉及的着色器见 `mpv.conf` 中相关段落；脚本功能与真实作者归属见
-[脚本仓库索引](docs/script-repositories.md)（含上游 wiki 的 45 条差异勘误）。
+| 消息 | 作用 |
+| --- | --- |
+| `open-menu` | 打开 uosc 菜单（无 uosc 时降级循环切换） |
+| `cycle` | 循环切换目标轨的位置预设 |
+| `target <main\|sec>` | 切换编辑目标轨道 |
+| `pos <0-150>` | 设置目标轨 `sub-pos` |
+| `scale <倍率>` | 设置目标轨 `sub-scale` |
+| `nudge <±%>` | 以当前值为基准微调目标轨 `sub-pos` |
+| `font <字体名\|reset>` | 字体覆盖（字体名含空格也不用引号，参数自动拼回） |
+| `size <像素值\|reset>` | 字号覆盖（720p 等效像素） |
+| `bold <on\|off\|reset>` | 粗体覆盖 |
+| `color <#RRGGBB\|reset>` | 主颜色（`sub-color`） |
+| `outline <粗细\|reset>` | 描边粗细（`sub-outline-size`） |
+| `outline-color <#RRGGBB\|reset>` | 描边颜色（`sub-outline-color`） |
+| `style-preset <big-bold\|original\|sync-other>` | 快捷预设 |
+| `open-fonts` / `rescan-fonts` | 本机字体选择器 / 重新扫描 |
+| `preset-apply` / `preset-save` / `preset-reset` | 套用 / 保存当前样式为预设 / 恢复出厂预设 |
+| `preset-toggle-colored` | 切换「仅彩色字幕才套用预设」 |
+| `preset-toggle-dual` | 切换「双语字幕（双轨）时保持原样」 |
+| `preset-toggle-enabled` | 预设总开关 |
+| `toggle-gray` / `toggle-all` | 灰色字幕也转黑白 / 全部字幕统一样式（共享样式表覆盖）开关 |
+| `size-step <±px>` | 字号 ±1px 连续微调；黑边贴合时自动存进全局预设 |
+| `ass-fontsize-toggle` | 内封定位 ASS 的 `Fontsize` 缩放 / 字号通道开关 |
+| `letterbox-toggle` / `letterbox-refresh` | 上下黑边贴合开关 / 重新检测黑边 |
+| `api <reply_to> <request_id> <action>` | 对外 API 请求-响应，见 [契约文档](docs/api-uosc-subtitle-style.md) |
+| `inspect` | 重新运行样式检测并出报告 |
+| `reset` | 恢复默认并清除记忆 |
+| `fix-override` | 把目标轨 `sub-ass-override` 设为 `scale`（位置/样式的前置条件） |
 
-### 在 uosc 控制栏加按钮
+> `api` 只做只读快照 + 白名单动作转发，**不会**新增字幕属性写入路径；旧入口参数与副作用原样保留。
+> `user-data` 是 mpv node 属性，订阅必须用 `observe_property(..., 'native')` / `get_property_native()`。
 
-uosc 的控制栏 `controls=` 定义在 `script-opts/uosc.conf`（不是本脚本的 conf）。所有脚本功能都通过 `script-message-to` 暴露，加一个 `command:` 按钮即可：
+### 数据文件
+
+运行时在 mpv 配置目录（`~~/`）写三个 JSON，删除即重置：
+
+| 文件 | 内容 |
+| --- | --- |
+| `uosc-subtitle-style-state.json` | 当前各轨样式记忆（位置/缩放/字体/字号/粗体/颜色/描边） |
+| `uosc-subtitle-style-preset.json` | 预设样式（颜色/描边/字体/字号/粗体/开关） |
+| `uosc-subtitle-style-fonts.json` | 本机字体枚举缓存（按目录签名失效） |
+
+### 在 uosc 控制栏加按钮（uosc.conf）
+
+uosc 的播放控制栏（`controls`）是在它**自己的**配置文件 `script-opts/uosc.conf` 里定义的
+（不是本脚本的 `uosc_subtitle_style.conf`）。本脚本的所有功能都通过
+`script-message-to uosc_subtitle_style <消息>` 暴露（见上方「命令消息」表），所以只要在
+uosc 的 `controls` 里加一个 `command:` 按钮、把点击动作指向这条消息，就能在控制栏上多一个
+一键触发本脚本的按钮。
+
+#### 语法
+
+`controls` 是一串**逗号分隔**的条目，每个条目可选带可见性条件前缀 `<条件>`，整体格式：
+
+```text
+<可见条件>command:<图标名>:<点击时执行的 mpv 命令>?<悬停提示>
+```
+
+- **可见条件（可选）**：`<has_sub>` 仅当有字幕时显示；常用还有 `<video>` / `<audio>` /
+  `<idle>` / `<stream>`，取反加 `!`（如 `<!idle>` 表示非空闲时）。多个条件用 `,` 或
+  ` *+ *` 组合成「或 / 与」组（例如 `<video,audio>`、`<audio+!video>`）。
+- **kind**：`command:` 表示「点击执行一条 mpv 命令」；此外还有 `button:`（uosc 内置按钮名，
+  如 `subtitles` / `fullscreen`）、`script-binding:`（脚本绑定）、`cycle:`（状态切换按钮）、
+  `space` / `gap`（分隔）。本脚本用 `command:` 最合适。
+- **图标名**：Material Symbols 图标名，例如 `tune`（调节）、`format_color_text`（文字颜色）、
+  `text_fields`（字体）、`font_download`（字体下载）、`refresh`（重新扫描）。找不到的图标名
+  会被渲染成文字，换一个即可。
+- **命令**：填 `script-message-to uosc_subtitle_style <消息>`，`<消息>` 取上方表格任意一项。
+- **悬停提示**：`?` 后面是鼠标悬停显示的文字（中文直接写，无需引号）。
+
+#### 在哪改
+
+打开 mpv 配置目录下的 `script-opts/uosc.conf`，找到里面那一长行 `controls=...`，
+把新条目**用逗号**拼进现有列表即可（建议放在靠近 `subtitles` 的位置）。
+
+#### 示例一：加一个「字幕样式」按钮（呼出菜单）
 
 ```conf
 <has_sub>command:tune:script-message-to uosc_subtitle_style open-menu?字幕样式
 ```
+[![fbba665ca97f2816.png](https://img.meituan.net/content/4290cf0f128fad52ebe9db2cecdc99a48169.png)](https://img.meituan.net/content/4290cf0f128fad52ebe9db2cecdc99a48169.png)
+- `<has_sub>`：只有加载了字幕（内封或外挂）才显示这个按钮；
+- `tune`：用「调节」图标；
+- 点击执行 `script-message-to uosc_subtitle_style open-menu`，即呼出本脚本菜单；
+- `?字幕样式`：鼠标悬停提示。
 
-拼进现有 `controls=` 长行即可；改完需**重启 mpv**（uosc 不热加载 `controls`）。图标名用 Material Symbols，写错只会渲染成文字，不影响功能。
+拼到 `controls=` 里长这样（片段示意）：
+
+```conf
+controls=...,<has_sub>command:tune:script-message-to uosc_subtitle_style open-menu?字幕样式,<has_sub>subtitles,...
+```
+
+#### 示例二：加多个按钮（菜单 / 字体选择器 / 重新扫描字体）
+
+```conf
+<has_sub>command:tune:script-message-to uosc_subtitle_style open-menu?字幕样式,
+<has_sub>command:font_download:script-message-to uosc_subtitle_style open-fonts?字体选择器,
+<has_sub>command:refresh:script-message-to uosc_subtitle_style rescan-fonts?重新扫描字体
+```
+
+（三个条目用逗号连写；`<has_sub>` 让它们在无字幕时自动隐藏。）
+
+#### 示例三：状态切换按钮（cycle，进阶）
+
+若希望按钮能反映「预设开关」的开 / 关并随状态换图标，需要本脚本先注册一个可被 uosc 观察的
+属性。本脚本当前**未**注册此类属性，所以最稳妥是用上面的 `command:` 按钮触发
+`preset-toggle-enabled`（点击即切换，但图标不随状态变化）。等脚本注册了属性后，可用
+`cycle:` 语法（4 个参数：kind、观察属性、点击命令、状态组）：
+
+```conf
+<has_sub>cycle:prop_name:script-message-to uosc_subtitle_style preset-toggle-enabled:on=toggle_on/off=toggle_off?预设开关
+```
+
+> [!TIP]
+> - 改完保存 `uosc.conf` 后**重启 mpv** 才生效（uosc 不热加载 `controls` 配置）。
+> - 图标名清单见 [uosc 仓库](https://github.com/tomasklaen/uosc)（Material Symbols）；
+>   图标名写错只会显示成文字，换一个正确的即可，不影响功能。
+> - 不想要按钮了，把对应条目从 `controls=` 里删掉即可。
 
 <a id="sec-6"></a>
-## 🔗 脚本仓库索引
+## ⚙ 配置项
 
-**所有脚本 / 组件仓库链接已集中到独立文档，统一用表格呈现，方便查看：**
+全部配置在 `script-opts/uosc_subtitle_style.conf`（该文件带中文注释，47 项与脚本默认值一一对应，
+由 `tools/sub-style-conf-verify.py` 强制校验键集合一致）。不放此文件 = 全部使用默认值。常用几项：
 
-> 📋 **[docs/script-repositories.md](docs/script-repositories.md)** —— 按「**awujiana 维护优先 → 上游 / 第三方 → 鸣谢 → 归属勘误**」组织，含契约文档、推荐客户端、特别鸣谢与上游 wiki 逐条勘误表。
+| 配置 | 默认 | 说明 |
+| --- | --- | --- |
+| `persist` | `yes` | 跨文件/重启记忆当前样式 |
+| `pos_default` / `sec_pos_default` | `100` / `0` | 主/次字幕默认位置（mpv 原生默认值） |
+| `pos_min_gap` | `25` | 两轨位置避让的最小间距（% 屏幕高度） |
+| `dual_layout` | `yes` | 中日双语(双轨)自动布局：按语言识别，日文轨置底+缩小、中文轨其上；注释幕(`\pos`)不变 |
+| `dual_layout_scale` | `0.8` | 双语布局中日文轨的缩放倍率（视觉上日文小于中文） |
+| `nudge` | `5` | 菜单微调步长 |
+| `fonts` | Noto CJK 四款 | 字体候选列表（逗号分隔） |
+| `sizes` / `colors` / `outlines` / `outline_colors` | 见 conf | 各属性候选（`标签=值` 或裸值） |
+| `preset_enabled` | `yes` | 载入时自动套用预设总开关 |
+| `preset_only_colored` | `yes` | 仅当字幕本身是彩色时才套用 |
+| `preset_skip_dual` | `yes` | **双语字幕（双轨）默认不套用、不改颜色** |
+| `preset_color` / `preset_outline` / `preset_outline_color` | `#FFFFFF` / `2` / `#000000` | 预设主色/描边粗细/描边色 |
+| `preset_font` / `preset_size` / `preset_bold` | 空 / `0` / `keep` | 预设字体/字号/粗体（空或 `keep` = 不动） |
+| `colored_threshold` | `40` | 判定「彩色字幕」的最小饱和度（max-min(RGB)，主色与描边色分别判定，任一达标即算） |
+| `colored_outline_min` | `0.005` | 内封像素采样：白字+**细**彩描边时，非主色高饱和像素的占比下限（彩描边常 <2%，故单用此更低阈值判彩色） |
+| `inspect_delay` / `report_ms` | `1.2` / `6000` | 载入后检测等待（秒）/ 报告显示时长（毫秒） |
+| `inspect_retries` / `inspect_retry_delay` | `15` / `1.0` | 检测重试次数 / 间隔：字幕未及时加载或片头无对白时，等第一句对白出现再检 |
+| `rebuild_delay` | `0.12` | override 切换的延迟设置（秒） |
+| `fallback_cycle` | `yes` | 无 uosc 时降级为循环切换 |
 
-其中由 awujiana 维护的六个仓库（本配置仓库、`uosc_subtitle_style`、`uosc-staff-credits`、`uosc_danmaku`、`mpv-script-updater`、`neve`）均排在上游 / 第三方之前，可单独订阅 Release。
+v1.0.7 – v1.0.16 新增的键（完整清单与注释见 conf 文件）：
+
+| 配置 | 默认 | 说明 |
+| --- | --- | --- |
+| `letterbox_enabled` / `letterbox_*` | 见 conf | 检测视频**内嵌**上下黑边并把主 / 次对白分别放进下 / 上黑边；含暗场守卫、扫描范围、留白比例、限缩上限 |
+| `inspect_all_internal` / `preset_all_internal` | `yes` / `yes` | 逐轨检查所有内封字幕；内封除标准白字黑边外一律套黑白预设 |
+| `ass_fontsize` / `ass_fontsize_ratio` | `yes` / 见 conf | 把缩放与字号折成 ASS `Fontsize` 写进 `sub-ass-style-overrides`，让带 `\pos` 的内封字幕真正可缩放 |
+| `size_step` / `size_min` / `size_max` / `size_step_saves_preset` | `1` / 见 conf / 见 conf / `yes` | 字号 ±1px 微调的步长、边界，以及黑边贴合时是否把放大值存进全局预设 |
+| `ass_pos_shift` / `ass_anchor_ratio` | `yes` / `0.94` | v1.0.11：用 `PlayResY` 覆盖让 `\pos` 内封对白可下移并落进黑边；锚点比例用于反解黑边目标 |
+| `show_report` | `yes` | v1.0.11：左上角检测报告 OSD 总开关；设 `no` 完全不输出、不改 `osd-align-*`，但检测 / 黑白预设 / 黑边贴合照常执行 |
+| `show_keep_original` | `no` | v1.0.14：未套用预设（保持原样）时是否仍弹左上角报告；与 `show_report` 是「与」关系，套用预设的报告不受影响 |
+| `ass_pos_shift_max` | `1.06` | v1.0.15：`PlayResY` 位移倍率 `ratio` 的**画面边界上限**（可配 `1.0~1.5`，越界 / 非数字回退 1.06）。`\pos` 的 Y 是 ASS 盒底对齐点，盒底 ≈ `ass_anchor_ratio × 帧高 × ratio`，超过 `1/0.94≈1.064` 就会被画面下边缘裁掉。手动微调 / pos 预设 / 黑边反解三条来源都受此限；到上限后继续点下移会明确提示 |
+
+> [!NOTE]
+> mpv 的 conf **不支持行尾注释**（`key=value  # 注释` 会把整段当值），所以仓库里的
+> conf 注释全部独立成行；自己改的时候请保持这个写法。
 
 <a id="sec-7"></a>
-## 🖋 内封字幕样式切换
-
-`scripts/uosc_subtitle_style.lua`（**v1.0.16**）：把字幕在 **原位 / 中下 / 中部 / 中上 / 顶部** 之间切换，可整体缩放、改字体、字号、粗体、描边粗细与描边颜色；**主字幕（sid）与次字幕（secondary-sid）分轨独立调整**，两轨位置自动避让、**永不重叠**。载入时自动检测字幕样式并在左上角输出报告（可用 conf `show_report=no` 关闭显示，功能照常），可对**彩色字幕与灰色字幕**自动套用可修改、可缓存的预设样式；**双语字幕（双轨）默认不改颜色**。界面直接用 uosc 菜单。
-
-### 版本要点
-
-- **v1.0.6**：字体 / 主色 / 描边色同步改写 ASS 样式表，因此**带 `\pos` 的顶部对话字幕、signs 也能换字体、转黑白**；主颜色候选补入**黑色**与灰阶；菜单点击后保持打开并刷新选中态。
-- **v1.0.7**：检测到**视频内嵌上下黑条**时，默认把主字幕放进下黑边、次字幕放进上黑边，**不遮挡画面内容**；菜单「其它 → 上下黑边内显示字幕」可关闭。
-- **v1.0.8**：**所有的内封字幕都要被检查**。旧检测只看当前选中的一条轨，真机示例 MKV 有 **42 条内封字幕轨**，切换过去时其余 41 条从未被检查。现在报告列出「内封字幕轨：共 N 条，已检查 M 条」，切换 `sid`/`secondary-sid` 到未检查过的内封轨会自动重新检测；内封字幕除「标准白字黑边」外一律套用黑白预设，不再只靠「是否彩色 / 是否灰阶」这种窄颜色判据（灰色 `#8B8B8B` 报障的彻底解决）。conf 的 `inspect_all_internal` / `preset_all_internal` 可分别关闭。
-- **v1.0.9**：修好「点下移 / 整体缩放都没反应，只有换字体有效」。真机查证带 `\pos` 的**内封** ASS 对 `sub-pos` / `sub-scale` / `sub-font-size` **全部豁免**，只有改写 ASS 样式表才有效。现在这类字幕的**缩放与字号折成 `sub-ass-style-overrides/Fontsize`**（基准字号优先从 `sub-ass-extradata` 的 `Style:` / `PlayResY` 读取），并把两轨 `sub-scale` 归 1 防止双叠加；`ScaleX/ScaleY` 实测在 125%/150% 会让字幕消失，故不用作倍率通道。
-  - **新增字号 ±1px 连续微调**（菜单「字号 −1px / +1px」，`size-step ±1`），解决「整体缩放不能精准放大字号」；到 `size_min/size_max` 边界给明确提示。
-  - **上下黑边视频**：限缩倍率同样并入 `Fontsize`，内封 `\pos` 字幕自动缩小到匹配黑边的单行大小；嫌小点「字号 +1px」，黑边贴合时**自动存进全局预设缓存**（`size_step_saves_preset`）。（v1.0.10 时位置仍保持原位，v1.0.11 起由 `PlayResY` 通道一并送进黑边。）
-  - **位置微调到边界不再静默失效**：`nudge` 到 `0%`/`150%` 明确提示；（v1.0.11 起带 `\pos` 的定位字幕改为同步位移，不再保持原位。）
-  - 「其它 → 内封定位字幕可缩放/改字号」(`ass-fontsize-toggle`) 可一键退回原生通道；关闭时真机能复现原报障。
-- **v1.0.10**：① **上下黑边双对话字幕字号自适应判据**——横向比较 `12/12`、`6/6`、`18/6`、`30/30` 四种黑边，证明限缩倍率由**较薄一侧**决定、上下两条对白用**同一倍率**且字幕盒都不溢出黑边，宽黑边只居中不放大；结果同步进对外 API 快照。② **对外输出 API**（`1.0.0`）：`user-data` 状态广播 + 请求-响应 + 白名单动作转发。
-- **v1.0.11**：① 修复「**内封字幕点下移没反应，只有外挂有反应**」与「**对话轨道字幕没在黑边内输出**」——真机逐通道实测确认 `\pos` explicit ASS 对 `sub-pos` / `sub-scale` / `sub-margin-y` 全豁免，唯一能改 Y 的是覆盖 ASS `[Script Info]` 的 `PlayResY`；据此把「上移/下移」与「上下黑边贴合」折成 `ratio` 写进 `PlayResY`，并用 `Fontsize` 反向补偿保持物理字号。对话轨道本身是 `\pos` 对白时也能整条推进下黑边。② 菜单步长 **上移/下移 5% → 1%**，便于一点点推进黑边；新增「其它 → 内封定位字幕可下移」(`ass-pos-shift-toggle`)，可关回「保持原位」。③ **左上角报告可关闭**：conf `show_report=no` 永久关闭显示（检测 / 黑白预设 / 全内封轨检查 / 黑边贴合照常执行），菜单「显示左上角检测报告」与 `report-toggle` 可运行时切换。④ 对外 API 快照新增 `ass_pos_shift_active` / `ass_y_ratio` / `barfit.y_ratio` / `barfit.anchor_target` / `runtime.{ass_pos_shift,show_report,report_shown}`，白名单新增 `ass-pos-shift-toggle` / `report-toggle`。架构文档新增 [§20](docs/uosc-subtitle-style-architecture.md) 说明位移公式与黑边反解。
-- **v1.0.14**：「保持原样」（标准白字黑边 / 双语不改色 / 灰度识别关闭等未套用预设的情形）的左上角检测报告**默认不再弹出**——常用片源多为标准白字黑边，每次切轨都刷「非彩色字幕，保持原样」很干扰观看。conf 新增 `show_keep_original=no`（设 `yes` 恢复显示），与总开关 `show_report` 是「与」关系（`show_report=no` 仍彻底关闭一切左上角输出）；套用了预设（「已套用预设样式」）仍照常显示。详见架构文档 [§20.7](docs/uosc-subtitle-style-architecture.md)。
-- **v1.0.15**：修复用户截图报障「**对话字幕有一部分在视频外了**」。真机（640×360、带/不带内嵌黑边两种夹具）复现 `sub-pos=110 → ratio 1.106` 时底部 `\pos` 对白只剩 5 行像素、`>=120` 时整条消失在视频外——v1.0.11 的 `PlayResY` 位移通道手动分支旧上限 `2.0` 等于放任把字幕推出画面。新增 conf **`ass_pos_shift_max=1.06`**，手动 1% 微调 / pos 预设 / 黑边贴合反解三条来源统一钳位；到上限继续点下移会明确提示「已到画面边界」，不再静默吞掉点击；API 快照新增只读 `ass_y_limit`。**正式纳入测试流程**：新探针 `tools/sub-style-probe-bounds.lua` + 真机 E2E 第 5m 组（两夹具，按像素数 / 盒高 / 帧边界三重判据识破「贴边裁切」）+ 单测 T60。详见架构文档 [§23](docs/uosc-subtitle-style-architecture.md)。
-- **v1.0.16**：修复「**中日双语字幕被自动转成同字号、两行贴在一起**」。共享 ASS `Fontsize` / `PlayResY` 是解码器级项，会把字幕组原本「中文大、日文小」的多 Style 层级压平，并把双轨一起位移。识别为中日双语后关闭这两个共享通道：双轨交给 mpv 原生 `sub-pos` / `secondary-sub-scale`（默认 0.8）分开，单轨双语完全保留 ASS 原始字号与行距；轨道 title 支持「简体中文 / 日本語」，单轨还可从 Style 名或对白假名+汉字识别。新增单测 T61 与真机 E2E 第 5n 组。详见架构文档 [§24](docs/uosc-subtitle-style-architecture.md)。
-
-> 若 mpv 仍显示旧的「非彩色字幕，保持原样」文案，说明内存里跑的还是被自更新器降级过的 v1.0.5 —— **完全退出并重启播放器**即可加载 v1.0.11。
-
-### 对外 API
-
-两个自研脚本都提供同名契约，供其它 mpv 脚本 / `input.conf` / 外部工具集成，**不依赖 uosc**：
-
-| 脚本 | 目标名 | 契约文档 |
-| --- | --- | --- |
-| `uosc_subtitle_style` | `uosc_subtitle_style` | [`docs/api-uosc-subtitle-style.md`](docs/api-uosc-subtitle-style.md) |
-| `uosc_staff_credits` | `uosc_staff_credits` | [`scripts/uosc_staff_credits/docs/EXTERNAL_API.md`](scripts/uosc_staff_credits/docs/EXTERNAL_API.md) |
-
-```text
-# 订阅（node 属性必须 native）
-mp.observe_property('user-data/uosc_subtitle_style/state', 'native', fn)
-# 请求-响应
-script-message-to uosc_subtitle_style api <reply_to> <request_id> get-state
-script-message-to uosc_subtitle_style api <reply_to> <request_id> get barfit.scale
-script-message-to uosc_subtitle_style api <reply_to> <request_id> call nudge -5
-```
-
-- 回复消息名 `<脚本名>-api-response`，`get-state` / `get` / `list-actions` / `call` 四类 action；
-- `call` 只转发白名单内的**既有入口**（字幕脚本 28 项、职员表 16 项），**不含 `api` 自身**，防递归；
-- 纯附加：v1.0.9 及更早的所有 `script-message` 入口参数与副作用**原样保留**；
-- 只读快照 + 转发，**不新增任何字幕属性写入路径**，不会触发解码器重建；
-- `user-data` 是 mpv node 属性，必须用 `get_property_native()` / `'native'`，否则拿到的是带引号二次转义的文本；
-- 职员表快照逐字段白名单，**不输出 token / api key / 原始响应 / 缓存正文**。
-
-### 入口
-
-- uosc 工具栏：字幕按钮左侧的「字幕样式」按钮（`controls=` 里的 `command:tune:...open-menu`）
-- 键盘：`ALT+Q`（`input.conf` 字幕区）
-- 消息：`open-menu | cycle | target <main|sec> | pos <0-150> | scale <倍率> |
-  nudge <±%> | font <字体名|reset> | size <像素值|reset> | bold <on|off|reset> |
-  outline <粗细|reset> | outline-color <#RRGGBB|reset> | color <#RRGGBB|reset> |
-  style-preset <big-bold|original|sync-other> | open-fonts | rescan-fonts | reset | fix-override |
-  preset-apply | preset-save | preset-reset | preset-toggle-colored | preset-toggle-dual |
-  preset-toggle-enabled | inspect | toggle-gray | toggle-all |
-  size-step <±px> | ass-fontsize-toggle | letterbox-toggle | letterbox-refresh`
-
-> ⚠ uosc 菜单项的 `value` 由 `mp.command()` 解析，裸 `#RRGGBB` 会被当成注释起始符吞掉参数（表现为点黑色后提示「恢复字幕原样」）。脚本生成的颜色命令一律写成 `"#RRGGBB"`。
-
-### 编辑目标制与分轨能力矩阵
-
-菜单顶部切换「主字幕 / 次字幕」，位置 / 缩放 / 字体 / 字号只对**当前目标轨**生效；另一轨恢复字幕原样（其预设仍被记忆，切回即恢复）。两轨样式值相同时一起生效。无次字幕轨时目标固定为主字幕，切换项置灰。
-
-| 项目 | 主/次独立 | 实现通道 |
-| --- | --- | --- |
-| 位置 / 缩放 | ✅ 完全独立 | `sub-pos/scale` 与 `secondary-sub-pos/scale`；两轨自动避让不重叠 |
-| 字体 / 字号 / 描边（对白幕） | ✅ 仅目标轨 | `sub-ass-override=force` + `sub-font` / `sub-font-size` / `sub-outline-*` |
-| 字体 / 主色 / 描边色（`\pos` 字幕） | ⚠ 共享 | `sub-ass-style-overrides` 的 `FontName` / `PrimaryColour` / `OutlineColour`，改写 ASS 样式表本身；`force` 对带 `\pos` 的 explicit 事件**完全无效** |
-| 缩放 / 字号（内封 `\pos` 字幕，v1.0.9） | ⚠ 共享 | `sub-ass-style-overrides/Fontsize`；倍率同时折进 `sub-font-size`，两轨 `sub-scale` 归 1 防双叠加 |
-| 粗体 | ⚠ 共享 | `sub-ass-style-overrides` 列表 `Bold=`（mpv 无分轨粗体通道） |
-| 上下黑边内的边距 | ⚠ 共享 | `sub-margin-y` 为 INT 且全局共享，贴合时写入、关闭/切文件时还原基准值 |
-
-- **`\pos` 覆盖通道**：Netflix 等内封 ASS 每行都带 `\pos`，只改 `force` / `sub-font` 时字体与主色完全无反应。开启 `style_override_all=yes`（默认）后把 `FontName` / `PrimaryColour` / `OutlineColour` 写进 `sub-ass-style-overrides`（ASS 颜色格式 `&H00BBGGRR`，BGR 倒序），顶部字幕与 signs 才会一起变。代价：该列表解码器级共享、主 / 次轨同变，改动会触发一次重建；菜单「全部字幕统一样式」(`toggle-all`) 可临时关掉。
-- **位置默认与不重叠**：沿用 mpv 原生默认（主 100 底部 / 次 0 顶部，天然不重叠），脚本启动时读当前值而非硬编码；只有你通过菜单设过位置才回写（归属权模型）。设目标轨位置时若与另一轨过近，另一轨自动让位一档。用 mpv 自己的 `R`/`T` 键改过位置也会被脚本采纳。
-- 位置实测表（640×360）：`pos=5`→贴顶 y9-33 / `25`→中上 y52-77 / `50`→中部 y136-161 / `75`→中下 y220-244 / `100`→原位 y304-328。
-- 字号单位是「720p 等效像素」（与 `--sub-font-size` 同语义）。图形字幕（PGS/VOBSUB）不走 libass，位置 / 缩放 / 样式均不可调，菜单与 OSD 会提示。
-
-### 字体选择器与「不打断字幕流」
-
-- 菜单「字体 → 选择本机字体…」：中文字体与其他字体分组，支持菜单内搜索；枚举为**纯 Lua 实现**（sfnt/TTC 读取 name 表 + cmap 检测 U+4E2D），懒加载，缓存于 `~~/uosc-subtitle-style-fonts.json`（以字体文件数 + 总字节为签名）。
-- 位置 / 缩放改动**即时生效**；字体 / 字号 / 描边**稳态编辑零重建**——写属性后发一次 OSD 微扰让 `configure_ass` 重跑，实测 **0.2s 内**画面更新（旧实现靠重建解码器，会打断内封字幕包流，表现为「字幕定住在一句」）。
-- 只有「进入/退出 force 模式」与改粗体需要一次重建。所有修改自动保存到 `~~/uosc-subtitle-style-state.json`（`{main,sec,target}` 分轨记忆）。
-
-### 内封字体检查与预设样式
-
-- **检测**：外挂字幕解析 ASS 文件（`[V4+ Styles]` 的 Default 样式 + `[Fonts]` 段内封字体）；内封字幕用 `screenshot-raw` 双帧差分做像素采样。结果以**三行报告显示在左上角**，6s 后消失（黑边检测的重绘微扰会清掉报告，脚本会缓存文案再补回）。
-- **预设样式**：主色 / 描边色 / 描边粗细 / 字体 / 字号 / 粗体可存为预设，缓存于 `~~/uosc-subtitle-style-preset.json`，重启后仍生效；「恢复出厂预设」回到 conf 默认值。
-- **彩色 / 灰色才套用**：彩色阈值是主色饱和度 `max-min(RGB) ≥ colored_threshold`（默认 40）；v1.0.6 起额外识别**灰阶**（如 `#8B8B8B`）；v1.0.8 起内封字幕除标准白字黑边外一律套用。只有**标准白字黑边**保持原样。
-- **双语字幕（双轨）默认不改颜色**：检测到 `secondary-sid` 时直接跳过套用；菜单开关或 `preset_skip_dual=no` 可改回。
-- **配置文件**：`script-opts/uosc_subtitle_style.conf` 带中文注释，覆盖全部行为。已知边界：像素采样要求字幕正在显示且未处于我方 force 配色；带 `\pos` 的 signs 不参与采样；样式表覆盖是共享通道，需严格分轨时用 `toggle-all` 关闭。
-
-### 上下黑边内显示字幕（v1.0.7，默认开启）
-
-- **适用场景**：视频**文件内嵌**的上下黑条（示例 `3840×2160` 上下各 `120px`，约 5.6%）。黑条是编码进画面的，`osd-dimensions.mt/mb = 0`；mpv 原生 `sub-use-margins` / `sub-ass-force-margins` 只管窗口 / 全屏 letterbox，对它无能为力。
-- **检测**：`file-loaded` 后用 `screenshot-raw('video')` 逐行采样平均亮度，从上 / 下各扫 45% 找连续暗行；中央区域亮度守卫防止暗场误判。
-- **布局**：按 `sub-font-size × 1.2 × frame_h/720` 估算字幕盒，限缩 `sub-scale` 让它塞进黑条，再用共享 `sub-margin-y` 居中；主轨 `sub-pos=100`（下黑边）、次轨 `secondary-sub-pos=0`（上黑边），两轨同倍率。优先级高于中日双语自动布局。
-- **让位与还原**：菜单改位置 / 缩放、外部 `R`/`T` 键改位置、`reset`、`end-file` 都会立即退出本次贴合并还原 `sub-margin-y`。`sub-margin-y` 是 **INT 属性**（传小数会被静默忽略）且不在 `reset-on-next-file` 列表里，必须显式还原；改完还要发一次 `show-text ' ' 60` 触发 `configure_ass`。
-- **硬边界（v1.0.11 更新）**：带 `\pos` 的 explicit ASS 事件对 `sub-pos` / `sub-scale` / `sub-margin-y` 全部豁免；强行 `strip` 会丢定位标签并使 style-overrides 整体失效，脚本不重写事件。v1.0.9 起限缩倍率写进 ASS `Fontsize`（尺寸跟着缩小）；**v1.0.11 起改由覆盖 `[Script Info]` 的 `PlayResY` 做整体比例位移**，`\pos` 对白可整条送进下黑边、点下移 1% 即时生效，`Fontsize` 同比反向补偿保持物理字号。该通道解码器级共享、以画面顶部为原点，次轨 `\pos` 无法同时进上黑边；`ass-pos-shift-toggle` 可关回「保持原位」。**v1.0.15 起** `ass_y_ratio()` 恒 ≤ `ass_pos_shift_max`（默认 1.06）：手动下移 / pos 预设 / 黑边反解都不能把 `\pos` 对白推出画面，到达上限会明确提示；新增真机探针 `sub-style-probe-bounds.lua` 用「像素数 ≥ 基线 75% + 盒高不缩水 + 完整在帧内」三重判据守住这条边界，见架构文档 §23。
-- 真机 E2E：贴合前画面区字幕差分 `mid=653`，贴合后 `mid=0`，上 / 下黑边分别 `230` / `319`，画面主体完全不遮挡。
-
-<a id="sec-8"></a>
-## 🔄 脚本自更新
-
-`uosc_subtitle_style` 与 `uosc_staff_credits` 会自动检查各自的 GitHub 上游，**仅当远端版本更高**才静默下载替换，下次启动 mpv 生效——不用手动下载、不用解压覆盖。
-
-| 组件 | 形态 | 上游 | 更新方式 |
-| --- | --- | --- | --- |
-| `uosc_subtitle_style` | 单文件 `scripts/uosc_subtitle_style.lua` | `awujiana/uosc_subtitle_style` | 跟 Release 最新资产，覆盖单文件 |
-| `uosc_staff_credits` | 目录 `scripts/uosc_staff_credits/`（git 工作副本） | `awujiana/uosc-staff-credits` | `git fetch` + **仅快进** |
-
-> 架构与安全设计见 [`docs/uosc-updater.md`](docs/uosc-updater.md)。公共更新模块 `script-modules/updater.lua` 已抽成独立公开仓库
-> [awujiana/mpv-script-updater](https://github.com/awujiana/mpv-script-updater)：版本标记、《脚本更新规范》、发布流程、单测 / E2E / 变异测试都在那里；本目录保持字节一致副本（当前 `@version: 1.0.0`）。`scripts/uosc_updater.lua` 只是接入驱动。
-
-**行为要点**
-
-- 启动后 30 秒首查，之后每 6 小时一次；网络与 git 调用全部异步，**不阻塞播放**。
-- **不保留 `.bak` 备份**，不留临时文件；替换失败自动回滚，原文件完好。
-- git 组件**只做快进**：工作区有未提交改动或本地有额外提交时一律跳过。
-- 更新落盘后**下次启动 mpv 生效**——mpv 没有卸载 / 热重载脚本的能力，强行加载第二份会造成重复注册。
-- **同版本不更新、本地更新时禁止降级**：版本判定以脚本文件头**独立成行**的 `-- @version: X.Y.Z` 为准（必须行首，行内举例不会误读），不用状态文件里的 `tag` 冒充本地版本——避免「1.0.5 已更新 1.0.5 → 1.0.5」这类假提示，也避免上游旧版覆盖本地开发版。同版本 / 禁止降级只写日志，不弹 OSD。
-- `uosc_danmaku` 与 `uosc_staff_credits` 以 **git submodule** 形式纳入本仓库：克隆请用 `git clone --recursive`，已克隆过的补 `git submodule update --init --recursive`。
-
-**配置**（`script-opts/uosc_updater.conf`）：`enabled` / `startup_delay` / `interval_hours` / `notify` / `update_subtitle_style` / `update_staff_credits` / `git_path` / `api_base`，默认全部开启。
-
-**手动触发**：`script-message uosc-updater-check`（立即检查并 OSD 汇总）、`script-message uosc-updater-status`（显示上次检查时间与记录版本，不联网）。
-
-<a id="sec-9"></a>
-## 🧪 测试与门禁
-
-```bash
-../luajit.exe tools/lua-syntax-check.lua               # 全仓 Lua 语法检查（222 文件）
-../luajit.exe tools/sub-style-test.lua                 # 字幕脚本 458 项单测
-python tools/sub-style-conf-verify.py                  # conf 静态门禁
-/c/Python314/python.exe tools/sub-style-e2e.py         # 字幕脚本真机 E2E（含 21 条 API 断言）
-../luajit.exe tools/updater-test.lua                   # 自更新单测 72 条
-/c/Python314/python.exe tools/updater-e2e.py           # 自更新真机 E2E 25 条 / 四轮
-/c/Python314/python.exe tools/updater-mutation-test.py # 10 个变异，须 ALL_KILLED
-```
-
-- **单测**覆盖字体解析器合成 sfnt/TTC、位置避让、稳态编辑不重建、ASS 解析 / 像素采样、灰阶识别与 `\pos` 样式表覆盖、预设读写、双语跳过、菜单项；T48–T51 上下黑边、T52 全内封轨、T53 `Fontsize` 通道与 ±1px 微调、T54 对外 API、T55 双对话字幕黑边自适应、**T56 v1.0.11 位移 / T57 报告开关 / T27d·T27e v1.0.14 保持原样默认静音 / T58 切轨字号 / T59 换片重检 / T60 v1.0.15 画面边界守护 / T61 v1.0.16 中日双语字号层级**（共 458 条）。
-- **conf 门禁**按 mpv 解析语义复算键集合与脚本 `o` 表对齐、布尔 / 数值 / 颜色格式、行尾注释检测。
-- **真机 E2E** 共 **14 组**（5a–5n）：① 双轨探针 + 视觉波段 ② 字幕流连续性 ③ 预设五用例 ④ v1.0.6 灰色 / `\pos` 报障回归 ⑤ v1.0.7 黑边贴合 ⑥ v1.0.8 42 轨示例视频复现 ⑦ v1.0.9 内封 `\pos` ASS 缩放 / 字号（`sub-style-mkv-fixture.py` **纯 Python 直接写最小 Matroska**，不依赖 ffmpeg） ⑧ v1.0.10 双脚本 API ⑨ **5g** `\pos` 对白进黑边 / 1% 下移 ⑩ **5h** `show_report=yes|no` 两轮对照 ⑪ **5i/5j** 切内封轨字号自动匹配与多 Style ⑫ **5k/5l** 切轨一律重检 / 换片清场 ⑬ **5m v1.0.15 画面边界守护**（`bars=24` / `bars=0` 两夹具，连续下移到 pos 150 仍须「盒高不缩水 + 完整在帧内」） ⑭ **5n v1.0.16 中日双语双内封轨**（无共享 `Fontsize` / `PlayResY`，日语用原生 scale）。全套 `SUMMARY sub-style-e2e PASS fail=0`，**332 条 PASS**（独立公开仓库 325 条，差 7 条职员表 API 断言）。
-- E2E 会按日志标签隔离 `uosc_danmaku` / `uosc_staff_credits` / `dynamic_crop` 等第三方插件的无关 Lua error；被测脚本与探针自身的报错仍判 FAIL。
-- ⚠ E2E 视觉判据依赖 Pillow：请用系统 Python（`C:\Python314\python.exe`）运行；缺 PIL 时脚本会明确退出而非崩溃。
-
-<a id="sec-10"></a>
 ## ⚠ 注意事项
 
 - **mpv ≥ 0.41**：依赖 `secondary-sub-pos` / `secondary-sub-scale` 等分轨属性。
-- **配置文件编码 UTF-8 + LF**；mpv conf **不支持行尾注释**。
-- **图形字幕（PGS/VOBSUB）**不走 libass，位置 / 缩放 / 样式均不可调。
-- **粗体 / 样式表覆盖是解码器级共享**：mpv 无分轨粗体通道，带 `\pos` 的字幕无法分轨改样式；需要严格分轨时用 `toggle-all` 临时关闭。
-- **自更新改动功能必须递增 `@version`**，否则会被判定为同版本或旧版本。
-- **重启播放器**：脚本更新落盘后、或看到旧版 OSD 文案时，需完全退出并重启 mpv。
-- 字体选择器首次打开会有一次全盘字体冷枚举（约 1–3 秒），之后走签名缓存。
-- Linux / macOS 的字体枚举路径已内置，但主要验证环境为 Windows。
+- **ASS 字幕**功能完整；**图形字幕（PGS/VOBSUB）**不走 libass，位置/样式均不可调。
+- **外挂 ASS 与内封字幕**都支持；样式检测对外挂解析 `[V4+ Styles]`，内封用截图差分。
+- 字体/字号/描边的修改只对**目标轨**生效；**粗体是解码器级共享**（mpv 无分轨粗体通道，菜单已注明）。
+- 带 `\pos` 的 signs/特效幕属于 libass explicit 事件，**位置**不受 `sub-pos` / `sub-scale` / `sub-margin-y` 影响；字体 / 主色 / 描边色 / 字号靠改写 ASS 样式表生效（v1.0.6 / v1.0.9）。**v1.0.11 起**改由覆盖 `[Script Info]` 的 `PlayResY` 做整体比例位移，1% 微调与黑边贴合同步作用于 `\pos` 字幕，`Fontsize` 同比反补保持物理字号；关掉 `ass_pos_shift` 才回到「保持原位」。⚠ 该通道解码器级共享、以画面顶部为原点，次轨 `\pos` 无法同时进上黑边；**禁止** `strip`（丢定位标签且让 style-overrides 整体失效）。
+- **v1.0.12 · 切轨 / 多行 / 编辑目标**：有多种内封字幕的视频切轨后，脚本会按新轨的 `PlayResY` 与 `Default.Fontsize` 反解字号补偿，保持物理字号与首次适配一致（`sid` / `secondary-sid` 切换也会补一次重算）；多行对白**只按最下面一行匹配字号**，行数另计入整块盒高做限缩，本文件内按见过的最大行数保守处理，保证所有行都在视频画面内；点击菜单「编辑目标」时，由彩色检测自动适配的样式会随目标轨迁移，不再恢复默认。三项均不新增配置项。多行盒高的行数来源做了冗余：`sub-text` / `sub-text-ass` / `secondary-sub-text` 任一可用即可；⚠ 图片型视频 + 内封 ASS 的夹具下前两者恒为 nil（不带脚本也一样），故该边界由单测覆盖，真机探针只打印诊断值。
+- **v1.0.13 · 换片清场 / 切轨重检**：`sub-ass-style-overrides` 是解码器级共享列表，字幕解码器卸载不会清；黑边贴合写进去的 `PlayResY` / `Fontsize` 是按上一部片子算出的绝对值，若留到下一部会把位置与字号一起带过去。现在 `end-file` 立即剔除本脚本托管的覆盖项（用户 / 其它脚本写入的项保留），`file-loaded` 再复位遗留的重试与行数重排定时器。切轨方面**不再按轨 id 去重**：切到内封、切到外挂、切回已检查过的轨都会重新检测——先清掉 `auto=true` 的自动样式（手动样式不动）再采样，所以「切一次非黑白字幕」不会再残留。左上角报告不再输出逐轨进度（切轨一律重检后该文案会误报漏检），需要时读 API `state.internal_tracks`。均不新增配置项。
+- **v1.0.14 · 保持原样默认静音**：常用片源多为标准白字黑边，「非彩色字幕，保持原样」会在每次切轨时刷左上角 OSD。现在默认不弹（`show_keep_original=no`），套用了预设的「已套用预设样式」仍照常显示；`show_report=no` 依旧是彻底关闭一切左上角输出的总开关。
+- **v1.0.15 · 画面边界守护**：`ass_y_ratio()` 恒 ≤ `ass_pos_shift_max`（默认 `1.06`）。带 `\pos` 的 ASS 对白，盒底 ≈ `ass_anchor_ratio × 帧高 × ratio`；旧版把手动位移 clamp 到 `2.0`，连续点下移会把对白推出视频画面（用户截图「一部分在视频外」）。现在手动 1% 微调、pos 预设与黑边贴合反解三条来源统一钳位，`Fontsize` 补偿仍与 `PlayResY` 取同一个 ratio；到上限后继续点下移会明确提示而不是静默吞掉点击。真机门禁 `sub-style-probe-bounds.lua` 用「像素数 ≥ 基线 75% + 盒高不缩水 + 完整在帧内」三重判据守住这条边界——只看 `y1 <= h-1` 会漏判贴边裁切。详见架构文档 §23。
+- **v1.0.16 · 中日双语保持原字号层级**：识别为中日双语后不再写共享 ASS `Fontsize` / `PlayResY`（它们会把字幕组原本「中文大、日文小」的多 Style 压成同一字号，并把两轨一起位移）。双轨用 mpv 原生 `sub-pos` 与 `secondary-sub-scale`（默认 `0.8`）分开，单轨双语完全保留 ASS 原始字号与行距。轨道标题支持「简体中文 / 日本語」等非 ISO 写法；单轨还可从 Style 名或对白里的假名+汉字识别。详见架构文档 §24。
+- **v1.0.17 · 淡入淡出不采样 / 报告独立 OSD 层**：片头第一句字幕事件常是带 `\fad(1000,200)` 的职员表，检测在淡入中采样只采到深色描边混色像素，标准白字黑边被误判成彩色并错套预设。现 `sub-text-ass` 含 `\fad(` / `\fade(` 的事件不采样，等干净对白再检；连续跳过 3 次后照常采样。左上角报告改走脚本私有 `osd-overlay`（`\an7` 左上角锚点），不再 `show-text`、不再临时改全局 `osd-align-*`，与其它消息互不顶掉 / 互不堆叠，黑边贴合的空白微扰也清不到它。详见架构文档 §25。
+- 视频**内嵌**上下黑边 ≠ 播放器窗口 letterbox：mpv 的 `sub-use-margins` / `sub-ass-force-margins` 只管后者，本脚本的 `letterbox_*` 用逐行亮度采样处理前者。
+- `sub-margin-y` 是 INT 属性且主 / 次轨共享，脚本会取整并在关闭贴合 / 切文件时显式还原。
+- Windows 实测（mpv 0.41）；Linux/macOS 的字体枚举路径已内置，理论可用但未经真机验证。
+- 首次打开字体选择器会有一次全盘字体冷枚举（约 1-3 秒），之后走签名缓存。
 
-<a id="sec-11"></a>
-## 📖 文档
+<a id="sec-8"></a>
+## 🧪 测试
 
-仅列操作与契约文档；测试脚本见 `tools/` 目录，不单独索引。
+仓库自带完整的单测与真机端到端测试（改代码后请先跑门禁，判据是退出码与汇总行，不要只看 tail）。
+所有命令都在**仓库根目录**执行；`luajit.exe` 可用任意 LuaJIT 5.1 可执行文件替代：
 
-| 文档 | 内容 |
-| --- | --- |
-| [脚本仓库索引](docs/script-repositories.md) | **全部脚本仓库链接（表格）**、鸣谢与归属勘误 |
-| [字幕样式对外 API](docs/api-uosc-subtitle-style.md) | 字段表、错误码、调用示例、版本兼容承诺 |
-| [字幕样式架构](docs/uosc-subtitle-style-architecture.md) | 数据模型、mpv 能力矩阵、应用引擎、真机实证 |
-| [职员表对外 API](scripts/uosc_staff_credits/docs/EXTERNAL_API.md) | 状态快照、动作白名单、隐私字段过滤 |
-| [自更新架构](docs/uosc-updater.md) | 两套更新策略、安全措施、排障表 |
-| [贡献指南](CONTRIBUTING.md) | 门禁清单、命名规范、代码与文档约定 |
-| [更新日志](CHANGELOG.md) | 版本变更记录 |
-| [AI 协作约定](AGENTS.md) | 给 AI 编码 / 写作 agent 的仓库约定 |
+```bash
+# 1. Lua 语法门禁（递归检查全部 .lua）
+luajit tools/lua-syntax-check.lua
 
-<a id="sec-12"></a>
-## 🌐 多语言支持
+# 2. 单元测试（466 条断言，stub 掉 mpv API，任意目录可跑）
+luajit tools/sub-style-test.lua
 
-| 语言 | 文档 | 状态 |
-| --- | --- | --- |
-| 简体中文 | [README.md](README.md) | ✅ 当前 |
-| 繁體中文 | `README.zh-TW.md` | 待补 |
-| English | `README.en.md` | 待补 |
+# 3. conf 静态门禁（按 mpv 解析语义复算：键集合 / 布尔 / 数值 / 字符串含 # ）
+python tools/sub-style-conf-verify.py
 
-欢迎协助翻译；新增译文后运行 `python scripts/update_badges.py`，语言徽章会自动从「待补」升级为可点击切换。
+# 4. 真机 E2E：分轨 / 状态 / 重置 / 字体选择器 / 字幕流连续性 / 预设六用例 /
+#    截图视觉判据 / 灰字与 \pos 顶部字幕 / 黑边贴合 / 最小 MKV 夹具的 Fontsize
+#    通道 / 对外 API 探针 / 5g \pos 对白进黑边 / 5h show_report 开关两轮对照 /
+#    5i 三条内封轨切换字号自动匹配 / 5j 多 Style 下只按最下行对白定字号 /
+#    5k 内封⇄外挂切轨（含切回）重检 / 5l 有黑边→无黑边换片清场 /
+#    5m 画面边界守护（带 / 不带内嵌黑边两夹具，连续下移不得把对白推出帧外）
+#    需要 mpv.exe 与装了 Pillow 的 Python（本机为 C:\Python314\python.exe）
+#    注：B/E 预设与 5k 切轨轮次显式加 show_keep_original=yes，因为 v1.0.14 起
+#    「保持原样」默认静音会让依赖左上角报告像素 / report_shown 的判据失效；
+#    默认静音本身由单测 T27d / T27e 守。
+MPV_EXE=/path/to/mpv.exe python tools/sub-style-e2e.py
+```
 
-<a id="sec-13"></a>
+E2E 会自动识别两种布局：
+
+- **生产整合包**（仓库上一级目录有 `mpv.exe`）：直接复用现有 `portable_config` 与 uosc，行为与旧版一致。
+- **独立仓库**（本仓库）：读 `MPV_EXE` → PATH，自动追加 `--config-dir=<仓库根>` 与 `--idle=no` 隔离用户全局配置；uosc 从 `UOSC_MAIN` 或 `MPV_EXE` 旁的 `portable_config/scripts/uosc/main.lua` 复制测试副本到 `scripts/uosc/`；该目录已被 `.gitignore` 排除，保留供后续 E2E 复用，不会进入提交或源码分发。找不到 uosc 时字体选择器三项记 SKIP 并打印原因，不影响其余断言。
+- `uosc_staff_credits` 是整合包里的另一份脚本；本仓库没有它时，API 探针自动跳过那 7 条职员表断言（`SUBSTYLE_STAFF_API=0`），**不伪造 PASS**，期望表同步收缩。因此本仓库 v1.0.17 实测为 **325 条 PASS**（生产整合包预计 **332 条**，差 7 条），`SUMMARY sub-style-e2e PASS fail=0`，API 探针 14 / 14；其中 v1.0.16 的 5n 双语组 7 条，v1.0.15 的 5m 两夹具共 41 条（各 `PROBE SUMMARY pass=18 fail=0`），v1.0.13 的 5k / 5l 共 25 条，v1.0.12 的 5i / 5j 共 24 条。
+
+关键夹具 / 探针：`tools/sub-style-mkv-fixture.py` 用纯 Python 写最小 Matroska（MJPEG 单帧 + 内封 ASS `\pos` 事件），
+不依赖 ffmpeg 也不依赖 4GB 示例视频；v1.0.12 起 `styles` / `extra_subs` 可组合出多 Style、任意多条内封轨与 `\N` 多行对白，v1.0.16 起可用 `lang=` 写 TrackLanguage 验证双语识别；不传新参数时行为与旧夹具一致。
+`tools/sub-style-probe-{pos,bars,fontsize,api,shift}.lua` 分别覆盖定位字幕、黑边、字号通道、API 与 v1.0.11 位移 / 报告开关；
+`tools/sub-style-probe-tracks.lua` 的 `MODE=switch` / `MODE=styles` / `MODE=bilingual` 覆盖 v1.0.12 的三轨切轨与多样式表基准、v1.0.16 的中日双语原生布局；
+`tools/sub-style-probe-reinspect.lua` 的 `MODE=tracks` / `MODE=files` 覆盖 v1.0.13 的内封⇄外挂切轨重检（含切回）与换片清场；
+`tools/sub-style-probe-bounds.lua` 覆盖 v1.0.15 的画面边界守护（`bars=24` / `bars=0` 两夹具，判据同时看像素数、盒高与帧边界）。
+
+<a id="sec-9"></a>
+## 📄 文档
+
+- [架构文档](docs/uosc-subtitle-style-architecture.md) —— 数据模型、mpv 能力矩阵、应用引擎、真机实证结论（§19 v1.0.10 API 与黑边判据，§20 v1.0.11 位移通道 / 黑边反解 / 报告开关，§21 v1.0.12 切轨字号补偿 / 多行盒高 / 自动样式迁移，§22 v1.0.13 跨文件状态生命周期与切轨重检，§23 v1.0.15 画面边界守护与真机复现数据，§24 v1.0.16 中日双语字号层级，§25 v1.0.17 淡入淡出不采样 / 报告独立 OSD 层）。
+- [对外 API 契约](docs/api-uosc-subtitle-style.md) —— 状态字段表（含 v1.0.15 `ass_y_limit`）、请求-响应协议、动作白名单、错误码与集成示例。
+- [贡献指南](CONTRIBUTING.md) —— 门禁清单与代码 / 文档约定。
+- [更新日志](CHANGELOG.md) —— 各版本变更记录。
+- [维护约定](AGENTS.md) —— 项目硬约束与改动前检查。
+- [Release Notes](https://github.com/awujiana/uosc_subtitle_style/releases) —— 各版本发布说明（见 Releases 页面）。
+
+<a id="sec-10"></a>
 ## 💬 反馈建议
 
-提交 [Issue](https://github.com/awujiana/mpv-bingshan/issues) 时建议附上：
+提交 Issue 时建议附上：
 
 - 系统 / 运行环境版本（mpv 版本、操作系统、uosc 版本）
 - 复现步骤
-- 相关日志（可用 `--msg-level=all=info`）
+- 相关日志（mpv 输出，可用 `--msg-level=all=info`）
 - 截图或录屏
 - 出问题的具体对象（字幕文件 / 轨道 / 配置项）
 
-问题反馈：[Issues](https://github.com/awujiana/mpv-bingshan/issues) ｜ [Discussions](https://github.com/awujiana/mpv-bingshan/discussions)
+问题反馈：[Issues](https://github.com/awujiana/uosc_subtitle_style/issues) ｜ [Discussions](https://github.com/awujiana/uosc_subtitle_style/discussions)
 
-<a id="sec-14"></a>
+<a id="sec-11"></a>
 ## 🙏 参考与致谢
 
-本配置建立在大量开源项目之上。特别鸣谢 [dyphire/mpv-config](https://github.com/dyphire/mpv-config)（直接上游）、[Tony15246/uosc_danmaku](https://github.com/Tony15246/uosc_danmaku)（弹幕扩展原作）、[tomasklaen/uosc](https://github.com/tomasklaen/uosc)（菜单框架）与 [mpv-player/mpv](https://github.com/mpv-player/mpv)。
+- 运行时依赖 [uosc](https://github.com/tomasklaen/uosc)（LGPL-3.0，**不随本仓库分发**，菜单经 `script-message` 与其交互）。
+- 视觉测试判据依赖 [Pillow](https://python-pillow.org)（仅测试需要，运行时不依赖）。
+- 文档风格参考《我的 README 风格》输出规范。
 
-**全部脚本仓库链接、脚本仓库鸣谢与逐条归属勘误请见 [脚本仓库索引](docs/script-repositories.md)**；参考文档（hooke007 配置手册、mpv 官方手册等）也集中在同一份表格里。
+## 🏷 关联标签
 
-<a id="sec-15"></a>
+<p align="center">
+  <a href="https://github.com/topics/mpv"><img alt="mpv" src="https://img.shields.io/badge/mpv-1f6feb?style=flat-square"></a>
+  <a href="https://github.com/topics/uosc"><img alt="uosc" src="https://img.shields.io/badge/uosc-1f6feb?style=flat-square"></a>
+  <a href="https://github.com/topics/lua"><img alt="lua" src="https://img.shields.io/badge/lua-1f6feb?style=flat-square"></a>
+  <a href="https://github.com/topics/subtitle"><img alt="subtitle" src="https://img.shields.io/badge/subtitle-1f6feb?style=flat-square"></a>
+  <a href="https://github.com/topics/mpv-script"><img alt="mpv-script" src="https://img.shields.io/badge/mpv--script-1f6feb?style=flat-square"></a>
+</p>
+
+> 以上为本仓库的 GitHub Topics（关联标签）；可在仓库首页 Topics 区或 `gh repo edit awujiana/uosc_subtitle_style --add-topic "..."` 维护。
+
+<a id="sec-12"></a>
 ## 🔗 关联仓库
 
-- [脚本仓库索引](docs/script-repositories.md) —— awujiana 维护仓库 + 上游 / 第三方，表格速查
-- [awujiana/mpv-script-updater](https://github.com/awujiana/mpv-script-updater) —— 公共自更新模块与《脚本更新规范》
-- [awujiana/neve](https://github.com/awujiana/neve) —— mpv 播放器管理器（外部工具）
-- [dyphire/mpv-config](https://github.com/dyphire/mpv-config) —— 本配置的上游基础
+- [awujiana/mpv-bingshan](https://github.com/awujiana/mpv-bingshan) — 冰山 MPV 配置整合包，本脚本的生产运行环境（开箱即用配置树）
+- [awujiana/mpv-script-updater](https://github.com/awujiana/mpv-script-updater) — 公共 `updater.lua` 自更新模块与脚本更新规范（本脚本的文件头 `@version` 由它读取）
+- [awujiana/uosc-staff-credits](https://github.com/awujiana/uosc-staff-credits) — 姊妹实现，同样提供对外 API v1.0.0
+- [awujiana/uosc_danmaku](https://github.com/awujiana/uosc_danmaku) — 同生态的 uosc 弹幕插件
+- [tomasklaen/uosc](https://github.com/tomasklaen/uosc) — 本插件依赖的 uosc UI 框架（第三方）
 
-<a id="sec-16"></a>
+> 完整的脚本 / 组件仓库索引（表格形式）见 [mpv-bingshan 脚本仓库索引](https://github.com/awujiana/mpv-bingshan/blob/main/docs/script-repositories.md)。
+
+<a id="sec-13"></a>
 ## 📮 作者联系方式
 
 - GitHub：[@awujiana](https://github.com/awujiana)
 - 邮箱：[bingshanlengtie@qq.com](mailto:bingshanlengtie@qq.com)
-- 问题反馈：[Issues](https://github.com/awujiana/mpv-bingshan/issues)
+- 问题反馈：[Issues](https://github.com/awujiana/uosc_subtitle_style/issues) ｜ [Discussions](https://github.com/awujiana/uosc_subtitle_style/discussions)
 
-<a id="sec-17"></a>
+<a id="sec-14"></a>
 ## 📄 开源协议
 
-本项目由 awujiana 维护的配置、文档与自研脚本基于 [AGPL-3.0](LICENSE) 开源。以网络服务器形式向用户提供交互服务时，必须同样以 AGPL-3.0 公开其完整对应源代码。
-
-> 第三方脚本与着色器**保留各自原有协议**（通常已写在文件内部，见 [`LICENSE.MD`](LICENSE.MD)）；本仓库不对上游组件重新授权。
+本项目基于 [AGPL-3.0](LICENSE) 开源。任何人使用、修改或分发本项目的代码，
+若以网络服务器形式向用户提供交互服务，必须同样以 AGPL-3.0 公开其完整对应源代码。

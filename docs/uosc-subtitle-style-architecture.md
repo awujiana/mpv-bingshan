@@ -1,12 +1,13 @@
 # uosc_subtitle_style.lua 架构文档
 
-> 版本：2026-11-23（当前脚本 `-- @version: 1.0.16`：主/次分轨 + 字体选择器 +
+> 版本：2026-12-02（当前脚本 `-- @version: 1.0.17`：主/次分轨 + 字体选择器 +
 > 描边 + 位置避让 + 灰色/`\pos` 字幕样式表覆盖 + 视频内嵌上下黑边贴合 +
 > 全内封轨检查 + 内封定位 ASS 的 `Fontsize` 缩放/字号通道 + ±1px 字号微调 +
-> `PlayResY` 位移 + 切轨/换片重检 + 对外 API + **画面边界守护**）
+> `PlayResY` 位移 + 切轨/换片重检 + 对外 API + 画面边界守护 +
+> **淡入淡出不采样 + 报告独立 OSD 层**）
 > 适用范围：`scripts/uosc_subtitle_style.lua` 及其配置、测试与工具链。
 > 结论均标注「源码依据」或「本机实测」，未经验证的推断不写入本文件。
-> 版本演进见 §15~§23；§19 表格里的 `-- @version:` 行写于 v1.0.10，
+> 版本演进见 §15~§25；§19 表格里的 `-- @version:` 行写于 v1.0.10，
 > 当时的 `1.0.11` 只是后续修订注记，**当前值以脚本头为准**。
 
 ---
@@ -380,9 +381,11 @@ outline_color/outline/font/size/bold）。启动时 `load_preset()` 读取并逐
 `preset-save`/`preset-reset`/三个开关都会立即落盘。状态文件（`uosc-subtitle-style-state.json`）
 与预设文件**分离**：前者是「当前编辑到哪了」，后者是「要套用的目标样式」。
 
-**左上角报告的对齐安全**：`flash_tl` 临时把 `osd-align-x/y` 设为 left/top，
-显示后用定时器还原（记录原值，缺省 center/bottom）——否则用户后续所有 OSD 都会跑左上角。
-E2E 有还原断言。
+**左上角报告的对齐安全**：v1.0.17 起 `flash_tl` 走脚本私有 `osd-overlay`
+（`\an7` 左上角锚点），**完全不碰** `osd-align-x/y`，也不占 `show-text` 消息栈——
+旧实现「临时改对齐 + 定时器还原」会劫持其它 OSD 消息的位置、与其他 show-text
+互相顶掉（v1.0.17 报障的堆显示根因，见 §25.3）。E2E / 单测有「对齐恒不变 +
+报告进 overlay」断言（T32 / T57①）。
 
 ---
 
@@ -601,8 +604,9 @@ is_colored_hex(主色) or is_colored_hex(真实暗描边)
   `has_secondary_track() and preset.skip_dual` 时跳过并在报告里说明原因。
   该开关三路可达：`preset-toggle-dual` 消息 / 菜单项 / conf `preset_skip_dual`。
 
-报告用 `flash_tl` 显示在左上角，时长 `report_ms`（6s）；实现上是临时改 `osd-align`，
-**用完必须还原**。
+报告用 `flash_tl` 显示在左上角，时长 `report_ms`（6s）；v1.0.11~v1.0.16 的实现是
+临时改 `osd-align` 用完还原，**v1.0.17 起改脚本私有 `osd-overlay`，不再碰对齐**
+（§25.3）。
 
 ### 14.4 `auto` 标记：防跨文件串台
 
@@ -711,8 +715,9 @@ detect_bars(screenshot-raw('video'))
   `reset_style` 都会 `disable_barfit()`；
 - **还原**：`disable_barfit()` 把共享的 `sub-margin-y` 还回 `baseline.margin_y`
   并 `nudge_reconfigure()`，否则会跨文件泄漏、且画面停在上个位置不动；
-- **报告补回**：黑边重绘的 OSD 微扰会清掉左上角检测报告，
-  `last_report_text` 在 `refresh_barfit()` 末尾把原报告重新 `show-text` 一遍。
+- **报告不受微扰影响**：v1.0.11~v1.0.16 的空白微扰会清掉 show-text 报告、
+  需要在 `refresh_barfit()` 末尾补发一遍；**v1.0.17 起报告是独立 `osd-overlay`，
+  微扰清不到，补发路径已删**（§25.3）。
 
 ### 16.4 配置（`script-opts/uosc_subtitle_style.conf`）
 
@@ -993,7 +998,7 @@ v1.0.7 之后，脚本内部积累了大量「外部脚本想知道但拿不到�
 
 | 标识 | 当前值 | 何时递增 |
 | --- | --- | --- |
-| `-- @version:`（脚本头） | `1.0.16`（本节撰写时为 `1.0.10`；v1.0.11 见 §20，v1.0.15 见 §23，v1.0.16 见 §24） | **任何**功能改动，否则自更新器误判本地版本（§18.7） |
+| `-- @version:`（脚本头） | `1.0.17`（本节撰写时为 `1.0.10`；v1.0.11 见 §20，v1.0.15 见 §23，v1.0.16 见 §24，v1.0.17 见 §25） | **任何**功能改动，否则自更新器误判本地版本（§18.7） |
 | `API_VERSION`（对外契约） | `1.0.0` | 仅不兼容改动：删字段/改类型 → MINOR，改调用格式或回复消息名 → MAJOR |
 
 新增可选字段不升 API 版本；`list-actions` 动态返回白名单，调用方不必硬编码数量。
@@ -1118,8 +1123,11 @@ conf 新增 `show_report=yes`（`no` 永久关闭）。设计要点：
 
 - `flash_tl()` 是左上角 `show-text` 的**唯一出口**，关闭时直接 `return`：不
   `show-text`、**不临时改 `osd-align-x` / `osd-align-y`**（避免影响别的 OSD）。
+  （本节为 v1.0.11 的历史设计；v1.0.17 起 `flash_tl` 改走 `osd-overlay`，
+  见 §25.3，但「唯一出口 + 关闭即 return」的语义不变。）
 - `refresh_barfit()` 里「OSD 微扰后补回报告」的路径同样加 `runtime.show_report`
-  判断，否则关掉的报告会被这条路径偷偷放回来。
+  判断，否则关掉的报告会被这条路径偷偷放回来。（该补发路径 v1.0.17 已删除，
+  见 §25.3。）
 - 只管显示：样式检测、灰色/彩色识别、自动黑白预设、全内封轨检查、上下黑边贴合、
   位置/字号通道**全部照常执行**，功能一点不少。
 - 菜单「显示左上角检测报告」+ 消息 `report-toggle` 是**运行时**开关（不落盘，
@@ -1543,3 +1551,55 @@ barfit_active()        -> false   -- 双语不使用黑边贴合的同倍率
 
 > v1.0.15 → **v1.0.16** 的不变量：中日双语文件不得写 `Fontsize` / `PlayResY`；
 > 双轨必须用 `secondary-sub-scale` 而非共享通道缩小日语。API 版本不变。
+
+## 25. v1.0.17：淡入淡出事件不采样、左上角报告改独立 OSD 层
+
+### 25.1 用户报障与根因
+
+用户报障（`E:\下载的影视资源\09.mkv`，两截图）：
+
+1. **内封字幕本来就是正确的白字黑边，却被套用了预设样式**：左上角报告显示「内封字幕(像素采样)：主色 #728392 · 描边 #0E2232 · 饱和 #1E3648 → 已套用预设样式（黑白）」，而实际对白是标准白字黑边（第二张截图）。
+2. **左上角报告与其他消息堆显示**：报告画在职员表字幕（`\fad(1000,200)` 淡入淡出的顶部居中事件）第一行上，两层文字互相叠写。
+
+真机复现（mpv 从 0 播放、1x 速率）把两个问题钉成同一条时序链：
+
+| 时间点 | 观察 |
+| --- | --- |
+| 0 ~ 11.0s | 片头无对白，检测重试链每 1s 采一次空 |
+| 11.0 ~ 16.1s | 本片**第一句字幕事件**是职员表：`{\fad(1000,200)\bord1.5\blur1}本字幕由…`，顶部居中 |
+| ~11.7s | sub-text 由空转非空 → 观察器触发 `run_inspect` → **淡入仅 ~70% 透明度时立即采样** |
+| 13.5s | `sub-ass-style-overrides` 已写入 `PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000` —— 预设错误套上 |
+
+根因（采样物理）：`\fad` 淡入中字形是半透明的，2px 步进差分阈值（|ΔB|+|ΔG|+|ΔR| > 60）在低透明度阶段**只有深色描边混色像素能过阈**，白色字芯被排除 ⇒ 采到 #728392 / #0E2232 一类「灰蓝彩色」⇒ `is_standard_black_white=false` ⇒ `needs_preset()` 判彩色 ⇒ 对一部根本不需要改的字幕套了预设。报告在 11.7s 弹出、显示 6s，与职员表（显示到 16.1s）同屏 ⇒ 堆叠。
+
+第二个问题的机制层根因：`flash_tl()` 旧实现**临时改全局 `osd-align-x/y` 再 `show-text`**——报告与其它脚本 / 本脚本底部提示共用同一个 show-text 消息栈（互相顶掉；对齐被劫持窗口内其它消息也会被画到左上角），且会被黑边贴合的空白微扰（`show-text ' '`）清掉、需要「补报告」补救。
+
+### 25.2 修复一：`\fad` / `\fade` 事件不采样
+
+- `inspect_style()` 像素采样入口读 `sub-text-ass`，含 `\fad(` / `\fade(` 的事件本轮**不采样**（返回 `transition` 标记），按「字幕未就绪」处理；
+- `run_inspect()` 收到 `transition` 后每 1s 重试一次，**不消耗 `inspect_attempts`**（额度留给真正采不到的场景），`inspect_total` 硬上限 100 仍然兜底；
+- 连续跳过 `INSPECT_FAD_SKIP_MAX=3` 次后照常采样——保住「每句对白都带 `\fad` 的彩色字幕」（部分字幕组给所有对白加淡入淡出）仍能识别转黑白；跳过计数 per-file，`file-loaded` / `inspect` / `reinspect_track` 清零，检测成功后也清零；
+- 效果（09.mkv）：淡入 1s + 重试节奏 1s ⇒ 实际采样落在淡入完成后的职员表（白字黑边、透明度 100%）⇒ 判「标准白字黑边」保持原样，`show_keep_original=no`（默认）下**连报告都不弹**——截图里的堆叠与错套预设同时消失。
+
+### 25.3 修复二：左上角报告改独立 `osd-overlay`
+
+`flash_tl()` 改用 `mp.create_osd_overlay('ass-events')`：
+
+- `\an7\pos(mx,my)` 锚定左上角，`mx/my/fs` 按 mpv 的 OSD 720p 基线随 `osd-height` 缩放（等价旧版 show-text 的 left/top + 默认边距观感）；
+- `res_x/res_y` 取实时 `osd-width/height`（1 单位 = 1 物理像素）；多行报告的 `\n` 转 `\N`；
+- **不 show-text、不改 `osd-align-*`**：与其它脚本的 show-text 流量完全隔离，互不顶掉、互不堆叠；黑边贴合的空白微扰清不到它，`refresh_barfit()` 的「补报告」路径随之删除；
+- 自持显示计时（`report_ms` 后移除），`end-file` 显式杀定时器并 `remove()`，旧文件的报告不再挂进新文件；
+- `runtime.report_shown` 计数、`runtime.last_report_show`、`show_report` / `show_keep_original` 开关语义全部不变（探针 / E2E 判据沿用）。
+
+### 25.4 门禁
+
+| 层 | 位置 | 结果 |
+| --- | --- | --- |
+| 单测 T62 | `tools/sub-style-test.lua` | `\fad` 职员表轮次不采样、不套预设、不出报告（彩色帧夹具反证）；干净对白轮次采样成功并出「保持原样」报告 |
+| 单测 T63 | 同上 | 连跳 3 次后第 4 次照常采样：每句 `\fad` 的彩色字幕仍被转黑白（`sub-color=#FFFFFF`） |
+| 单测改写 | T32 / T37 / T48 / T57① | T32 改「永不改 osd-align + 报告进 overlay」；T37 改断言移除定时器延迟跟随 `report_ms`；T48 改「空白微扰后 overlay 仍存报告」（补报告路径已删）；T57① 同语义改写；stub 新增 `create_osd_overlay` / `timer_durs` |
+| 真机回归 | E2E 5a–5n + probe-shift report | 报告区像素判据（y<36, x<420）在 overlay 下依旧命中；`sh-report-no-osd-align-change` 由「条件成立」变「恒成立」；全套 **PASS fail=0** |
+
+> v1.0.16 → **v1.0.17** 的不变量：检测采样不得采「正在淡入 / 淡出的事件」；
+> 左上角报告不得占用 show-text 消息栈、不得改全局 `osd-align-*`。API 版本不变。
+

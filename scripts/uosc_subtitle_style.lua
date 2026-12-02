@@ -1,5 +1,5 @@
 ---- uosc_subtitle_style.lua —— 内封字幕样式快速切换（uosc 菜单）
--- @version: 1.0.16
+-- @version: 1.0.17
 -- ⚠ 上面这行版本标记由 script-modules/updater.lua 读取，用来判定本地版本：
 --   本地 >= 远端时不更新、绝不降级。改动功能时请同步递增版本号，否则
 --   自更新会认为本地仍是旧版（或误判成同版本反复「已更新」）。
@@ -581,10 +581,6 @@ local barfit_gen = 0   -- 切文件后作废上个文件遗留的黑边检测定
 local ass_pending = false
 local disable_barfit   -- 前向声明：adopt_external / set_pos / set_scale 要调用
 local refresh_barfit   -- 前向声明：file-loaded 与菜单消息要调用
--- 检测报告文案缓存：黑边贴合要触发 OSD 微扰重绘，会用空白 show-text 覆盖
--- 左上角报告；重绘后必须把报告补回来，否则用户看不到检测结果。
-local last_report_text = nil
-local report_clear_timer = nil
 local function barfit_active()
     -- 双语文件交给原生布局/原始 ASS 字号，黑边贴合会把两轨拉成同一缩放。
     return runtime.bar_fit and barfit ~= nil and not bilingual_preserve
@@ -602,6 +598,13 @@ local inspect_armed = false     -- 首检(inspect_delay)是否已跑过；跑过
 -- 若不加总上限，字幕始终不可采样（如 sub-visibility=no）时会无界重试、反复截图。
 local inspect_total = 0
 local INSPECT_TOTAL_CAP = 100
+-- v1.0.17：带 \fad/\fade 的事件（片头职员表、淡入特效字幕）在淡入中采样只会
+--   采到与背景混色的半透明像素（09.mkv 实证：职员表 \fad(1000,200) 淡入 1s，
+--   首次采样把白字黑边混成 #728392/#0E2232，误判彩色并错套预设）。这类事件
+--   本轮不采样，等干净对白再检；连续跳过 INSPECT_FAD_SKIP_MAX 次后照常采样，
+--   保住「每句对白都带 \fad 的彩色字幕」仍能被识别转黑白。
+local fad_skip_count = 0
+local INSPECT_FAD_SKIP_MAX = 3
 local sub_text_was_empty = true -- 上一帧 sub-text 是否为空（用于识别「新一段对白开始」）
 -- v1.0.8：按轨记录检测结果，使「文件里每一条内封字幕轨」都至少被检查一次。
 -- key = track-list 的 sub 轨 id，value = 该轨是否已成功检出（nil = 尚未检查）。
@@ -1489,12 +1492,8 @@ refresh_barfit = function()
     barfit = fit
     apply_all(false)
     nudge_reconfigure()   -- sub-margin-y / sub-scale 无 UPDATE flag，需重跑 configure_ass
-    -- OSD 微扰会清掉左上角检测报告，补回来（沿用 flash_tl 已设好的 left/top 对齐）
-    -- v1.0.11：show_report=no 时别补，否则关掉的报告会被这条路径偷偷放回来。
-    -- v1.0.14：补回与否同样受「保持原样是否静音」约束（runtime.last_report_show）。
-    if runtime.last_report_show and last_report_text then
-        mp.commandv('show-text', last_report_text, o.report_ms or 6000)
-    end
+    -- v1.0.17：左上角报告已改走脚本私有 osd-overlay，空白微扰（show-text ' '）
+    -- 清不到它，无需再像 show-text 时代那样补发报告。
     return fit
 end
 
@@ -2387,6 +2386,14 @@ local function inspect_style()
         -- 内封字幕：像素采样（要求字幕正在显示、且未处于我们的 force 配色）
         local txt = mp.get_property('sub-text') or ''
         if txt ~= '' and not wants_force(cur()) then
+            -- v1.0.17：淡入/淡出中的事件不采样，本轮按「字幕未就绪」处理，
+            -- 由 run_inspect 排重试等下一轮；连跳上限内不消耗重试额度。
+            local ass = mp.get_property('sub-text-ass') or ''
+            if fad_skip_count < INSPECT_FAD_SKIP_MAX
+                and (ass:find('\\fad(', 1, true) or ass:find('\\fade(', 1, true)) then
+                fad_skip_count = fad_skip_count + 1
+                return {source = 'pixels', transition = true}
+            end
             local s = sample_rendered_colors()
             if s then
                 info.source = 'pixels'
@@ -2410,24 +2417,40 @@ end
 
 -- 左上角消息（临时把 OSD 对齐设为 left/top，显示后还原）
 -- v1.0.11：show_report=no（conf）或菜单关掉后这里是**唯一出口**直接返回，
--- 既不 show-text 也不碰 osd-align-*。检测/预设逻辑在外层照常跑完。
+-- 既不显示也不碰任何 OSD 属性。检测/预设逻辑在外层照常跑完。
+-- v1.0.17：旧实现临时把全局 osd-align-x/y 改成 left/top 再 show-text —— 报告与
+--   其它脚本 / 本脚本底部提示共用同一个 show-text 消息栈（互相顶掉；对齐被
+--   劫持窗口内其它消息也会被画到左上角，堆叠在一起），还会被黑边贴合的空白
+--   微扰（show-text ' '）清掉、需要「补报告」补救。改用脚本私有的 ass-events
+--   overlay：\an7 锚定左上角、自持显示计时，与 show-text 流量完全隔离，
+--   互不堆叠、互不清除。
+local report_overlay = nil
+local report_overlay_timer = nil
 local function flash_tl(text, ms)
     if not runtime.show_report then return end
     runtime.report_shown = (runtime.report_shown or 0) + 1
     if publish_api_state then pcall(publish_api_state) end
     ms = ms or 6000
-    local ax = mp.get_property('osd-align-x')
-    local ay = mp.get_property('osd-align-y')
-    local moved = false
-    if ax ~= 'left' then mp.set_property('osd-align-x', 'left'); moved = true end
-    if ay ~= 'top' then mp.set_property('osd-align-y', 'top'); moved = true end
-    mp.commandv('show-text', text, ms)
-    if moved then
-        mp.add_timeout(ms / 1000 + 0.2, function()
-            mp.set_property('osd-align-x', ax or 'center')
-            mp.set_property('osd-align-y', ay or 'bottom')
-        end)
-    end
+    if not report_overlay then report_overlay = mp.create_osd_overlay('ass-events') end
+    -- overlay 的 res_* 取实时 OSD 像素（\pos 1 单位 = 1 物理像素）；
+    -- mpv 的 OSD 字号 / 边距按 720p 基线随窗口高度缩放（osd-scale-by-height）。
+    local w = mp.get_property_number('osd-width') or 0
+    local h = mp.get_property_number('osd-height') or 0
+    report_overlay.res_x = w > 0 and w or 1920
+    report_overlay.res_y = h > 0 and h or 1080
+    local shrink = report_overlay.res_y / 720
+    local scale = mp.get_property_number('osd-scale') or 1
+    local mx = (mp.get_property_number('osd-margin-x') or 25) * scale * shrink
+    local my = (mp.get_property_number('osd-margin-y') or 22) * scale * shrink
+    local fs = (mp.get_property_number('osd-font-size') or 55) * scale * shrink
+    report_overlay.data = string.format('{\\an7\\pos(%d,%d)\\fs%.1f}%s',
+        mx, my, fs, (text:gsub('\n', '\\N')))
+    report_overlay:update()
+    if report_overlay_timer then report_overlay_timer:kill() end
+    report_overlay_timer = mp.add_timeout(ms / 1000, function()
+        if report_overlay then report_overlay:remove() end
+        report_overlay_timer = nil
+    end)
 end
 
 -- is_auto=true：由「彩色检测」自动套用（标记 auto；切到非彩色文件时会被清除）；
@@ -2520,8 +2543,22 @@ run_inspect = function(gen, allow_retry)
         end
         return
     end
+    if info.transition then
+        -- v1.0.17：淡入/淡出中的事件（见 inspect_style 内注释）本轮不采样：
+        -- 每 1s 重试一次直到事件播完或出现干净对白。不消耗 inspect_attempts
+        -- （额度留给真正「采不到」的场景），inspect_total 硬上限仍然兜底。
+        if allow_retry ~= false and not inspect_scheduled then
+            inspect_scheduled = true
+            mp.add_timeout(o.inspect_retry_delay or 1.0, function()
+                inspect_scheduled = false
+                run_inspect(gen, true)
+            end)
+        end
+        return
+    end
     inspect_done = true
     inspect_attempts = 0
+    fad_skip_count = 0
     -- v1.0.8：按轨记账。切换 sid 后若该内封轨尚未检查过，观察器会重新放行检测。
     local internal_id = current_internal_id()
     if internal_id then inspected_internal[internal_id] = true end
@@ -2538,12 +2575,6 @@ run_inspect = function(gen, allow_retry)
     --   看着像漏检实则只是还没切过去，属于误导信息。
     --   逐轨进度仍保留在 inspected_internal，并由 api_snapshot() 的
     --   internal_tracks 字段结构化输出，外部脚本需要时可读（见 API 文档 §3）。
-    last_report_text = report
-    if report_clear_timer and report_clear_timer.kill then report_clear_timer:kill() end
-    report_clear_timer = mp.add_timeout((o.report_ms or 6000) / 1000, function()
-        last_report_text = nil
-        report_clear_timer = nil
-    end)
     -- v1.0.14：保持原样（未套用预设）时，默认不弹左上角 OSD，避免常用片源
     --   （标准白字黑边）每次切轨都刷「保持原样」干扰观看；conf 用
     --   show_keep_original=yes 可恢复显示。套用了预设（applied）则照常显示。
@@ -3212,6 +3243,7 @@ mp.register_script_message('inspect', function()
     inspect_done = false      -- 手动重检：无视「本文件已检测过」守卫
     inspect_attempts = 0
     inspect_total = 0         -- 手动重检：重置总额度，确保不被硬上限拦住
+    fad_skip_count = 0        -- 手动重检：连跳计数一并清零，从干净状态再检
     run_inspect(nil, false)   -- 手动重检不进入重试循环
 end)
 mp.register_script_message('style-preset', set_style_preset)
@@ -3358,6 +3390,11 @@ mp.register_event('end-file', function()
     bilingual_preserve = false
     barfit_gen = barfit_gen + 1
     disable_barfit()
+    -- v1.0.17：左上角报告是自持 overlay（不再随 show-text 时长自然过期），
+    -- 换文件必须显式清掉，否则旧文件的检测结果会挂到新文件画面上。
+    if report_overlay_timer then report_overlay_timer:kill() end
+    report_overlay_timer = nil
+    if report_overlay then report_overlay:remove() end
     -- v1.0.13：sub-ass-style-overrides 是解码器级共享列表，黑边贴合写进来的
     -- PlayResY / Fontsize 是按上一部片子的 ASS 头算出的绝对值。字幕解码器卸载
     -- 后不清除，会一直留到下一个文件解码器初始化，表现为「位置还在黑边里、
@@ -3398,6 +3435,7 @@ mp.register_event('file-loaded', function()
     inspected_internal = {}     -- v1.0.8：新文件重置逐轨检查账本
     inspect_attempts = 0
     inspect_total = 0           -- 新文件的累计尝试额度（硬上限，见 INSPECT_TOTAL_CAP）
+    fad_skip_count = 0          -- v1.0.17：淡入淡出连跳计数 per-file
     -- v1.0.13：上个文件可能留着待执行的重试 / 行数重排定时器。前者会让
     -- inspect_scheduled 一直为 true，新文件采样失败时不再排重试；后者会在
     -- 新文件里跑一次 refresh_barfit，把黑边状态带回来。
@@ -3414,8 +3452,8 @@ mp.register_event('file-loaded', function()
         inspect_armed = true
         run_inspect(gen)
     end)
-    -- 黑边检测在样式报告之后跑：报告显示 6s，refresh_barfit 内部会在
-    -- OSD 微扰重绘后把报告补回来（见 last_report_text）。
+    -- 黑边检测在样式报告之后跑：报告 overlay 自持显示（show-text 时代需要
+    -- 在微扰重绘后补发，v1.0.17 起不再需要）。
     barfit_gen = barfit_gen + 1
     local bgen = barfit_gen
     mp.add_timeout((o.inspect_delay or 1.2) + (o.letterbox_delay or 0.6), function()
@@ -3434,6 +3472,7 @@ local function reinspect_track()
     inspect_done = false
     inspect_attempts = 0
     inspect_total = 0
+    fad_skip_count = 0          -- 换轨后内容不同：淡入淡出连跳计数一并清零
     sub_text_was_empty = true
     -- 内封像素采样要求「还没被我们的 force 白字覆盖」：切到新轨前先撤掉上一条轨
     -- 的自动预设（只清 auto=true，用户手动设的样式不动），否则 inspect_style

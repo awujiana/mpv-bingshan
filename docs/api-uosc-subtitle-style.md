@@ -23,6 +23,11 @@
 >
 > v1.0.16 起中日双语文件关闭共享 ASS `Fontsize` / `PlayResY` 通道，`ass_y_ratio`
 > 在该类文件上恒为 `1`；对外字段与动作白名单均不变，**API 版本仍为 `1.0.0`**。
+>
+> v1.0.17 起左上角报告改走脚本私有 `osd-overlay`（不再 `show-text`、不改
+> `osd-align-*`），带 `\fad(` / `\fade(` 的事件不采样；`runtime.report_shown` /
+> `runtime.last_report_show` 的计数与语义不变，对外字段与白名单均不变，
+> **API 版本仍为 `1.0.0`**。
 
 ## 1. 设计边界
 

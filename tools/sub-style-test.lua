@@ -144,6 +144,8 @@ local FONT_CACHE_PATH = 'C:/fake-config/uosc-subtitle-style-fonts.json'
 local function fresh_script_env()
     env.props, env.commands, env.showtexts, env.showtext_durs = {}, {}, {}, {}
     env.messages, env.events, env.timers = {}, {}, {}
+    env.timer_durs = {}        -- add_timeout 的延迟参数（报告时长断言用）
+    env.overlay = nil          -- create_osd_overlay 桩（左上角报告断言用）
     env.script_messages = {}   -- command_native 的 script-message-to（对外 API 回复/转发）
     env.observers = {}
     env.opt_overrides, env.vfs, env.raw_shots = {}, {}, {}
@@ -184,7 +186,28 @@ local function fresh_script_env()
         env.observers = env.observers or {}
         env.observers[name] = fn
     end
-    function mp_stub.add_timeout(_, fn) env.timers[#env.timers + 1] = fn end
+    function mp_stub.add_timeout(delay, fn)
+        env.timers[#env.timers + 1] = fn
+        env.timer_durs[#env.timer_durs + 1] = delay
+    end
+    -- v1.0.17 左上角报告走独立 osd-overlay：桩记录 data/显示时长，
+    -- update 追加进 env.showtexts（沿用 last_showtext() 断言习惯），
+    -- env.overlay 保留最终状态供「微扰不清报告」断言。
+    function mp_stub.create_osd_overlay(kind)
+        local ov = {
+            kind = kind, data = '', res_x = 0, res_y = 0, display_ms = nil,
+            update_count = 0, removed = false,
+            update = function(self)
+                self.update_count = self.update_count + 1
+                self.removed = false
+                env.showtexts[#env.showtexts + 1] = self.data
+                env.showtext_durs[#env.showtext_durs + 1] = self.display_ms
+            end,
+            remove = function(self) self.removed = true end,
+        }
+        env.overlay = ov
+        return ov
+    end
     function mp_stub.unregister_event() end
     function mp_stub.command_native(t)
         if type(t) == 'table' and t[1] == 'script-message-to' then
@@ -1343,7 +1366,9 @@ check('inspect-purple-px-outline-set', env.props['sub-outline-color'] == '#00000
     tostring(env.props['sub-outline-color']))
 restore21b()
 
--- T32 flash_tl：临时改 OSD 对齐，显示后必须还原（否则用户后续 OSD 全跑左上角）
+-- T32 flash_tl：v1.0.17 起走脚本私有 osd-overlay，**永不**临时改全局 osd-align-*
+-- （旧实现劫持对齐期间其它 show-text 消息也被画到左上角，互相堆叠）。
+-- 报告必须以 \an7 左上角锚点写进 overlay 数据。
 local restore22 = fresh_script_env()
 set_tracks(false)
 env.props['osd-align-x'] = 'center'
@@ -1354,11 +1379,14 @@ set_external_track('C:/fake-config/white3.ass')
 env.opt_overrides.show_keep_original = true
 load_script()
 env.messages['inspect']()
-check('flash-tl-moves-align',
-    env.props['osd-align-x'] == 'left' and env.props['osd-align-y'] == 'top',
+check('flash-tl-keeps-align',
+    env.props['osd-align-x'] == 'center' and env.props['osd-align-y'] == 'bottom',
     string.format('%s/%s', tostring(env.props['osd-align-x']), tostring(env.props['osd-align-y'])))
+check('flash-tl-goes-to-overlay', env.overlay ~= nil
+    and (env.overlay.data or ''):find('\\an7', 1, true) ~= nil,
+    env.overlay and env.overlay.data or 'nil')
 flush_timers()
-check('flash-tl-restores-align',
+check('flash-tl-still-keeps-align',
     env.props['osd-align-x'] == 'center' and env.props['osd-align-y'] == 'bottom',
     string.format('%s/%s', tostring(env.props['osd-align-x']), tostring(env.props['osd-align-y'])))
 restore22()
@@ -1493,7 +1521,8 @@ check('pos-min-gap-configurable', env.props['secondary-sub-pos'] == 60,
 restore26()
 
 --------------------------------------------------------------------
--- T37 报告时长可配（report_ms）：show-text 第三参数跟随配置
+-- T37 报告时长可配（report_ms）：v1.0.17 报告改走 osd-overlay，
+--     显示时长 = 移除定时器延迟，必须跟随配置。
 --------------------------------------------------------------------
 local restore27 = fresh_script_env()
 set_tracks(false)
@@ -1504,8 +1533,12 @@ env.vfs['C:/fake-config/white4.ass'] = make_ass('&H00FFFFFF', '&H00000000')
 set_external_track('C:/fake-config/white4.ass')
 load_script()
 env.messages['inspect']()
-local last_dur = env.showtext_durs[#env.showtext_durs]
-check('report-ms-configurable', last_dur == 1234, tostring(last_dur))
+local last_dur = env.timer_durs[#env.timer_durs]
+check('report-ms-configurable', last_dur ~= nil and math.abs(last_dur - 1234 / 1000) < 1e-9,
+    tostring(last_dur))
+check('report-shown-via-overlay', env.overlay ~= nil
+    and (env.overlay.data or ''):find('保持原样', 1, true) ~= nil,
+    env.overlay and env.overlay.data or 'nil')
 restore27()
 
 --------------------------------------------------------------------
@@ -1986,10 +2019,13 @@ check('t48-margin-y-is-integer', margin48 == math.floor(margin48),
 local has_nudge48 = false
 for _, t in ipairs(env.showtexts) do if t == ' ' then has_nudge48 = true end end
 check('t48-nudge-reconfigure-for-margin', has_nudge48)
-local last48 = env.showtexts[#env.showtexts] or ''
-check('t48-report-restored-after-osd-nudge',
-    last48:find('内封字幕', 1, true) ~= nil and last48:find('主色', 1, true) ~= nil,
-    last48:gsub('\n', ' / '))
+-- v1.0.17：报告走独立 osd-overlay，空白微扰（show-text ' '）清不到它，
+-- 无需补发：微扰之后 overlay 里仍是完整报告内容。
+local ov48 = env.overlay or {}
+check('t48-report-survives-osd-nudge',
+    (ov48.data or ''):find('内封字幕', 1, true) ~= nil
+        and (ov48.data or ''):find('主色', 1, true) ~= nil,
+    (ov48.data or 'nil'):gsub('\\N', ' / '))
 
 -- T49 开关 / 手动让位 / 复位 / 切文件：都必须还原共享的 sub-margin-y
 local restore49 = bars_env(12, 12, 128)
@@ -2920,10 +2956,13 @@ local on_text = report_texts()
 check('t57-report-on-shows-top-left',
     on_text:find('主色 #FFFF00', 1, true) ~= nil
     and on_text:find('已套用预设样式', 1, true) ~= nil, on_text:sub(1, 200))
-check('t57-report-on-sets-osd-align',
-    env.props['osd-align-x'] == 'left' and env.props['osd-align-y'] == 'top',
-    string.format('%s/%s', tostring(env.props['osd-align-x']),
-        tostring(env.props['osd-align-y'])))
+check('t57-report-on-overlay-keeps-align',
+    env.props['osd-align-x'] == 'center' and env.props['osd-align-y'] == 'bottom'
+        and env.overlay ~= nil
+        and (env.overlay.data or ''):find('\\an7', 1, true) ~= nil,
+    string.format('%s/%s overlay=%s', tostring(env.props['osd-align-x']),
+        tostring(env.props['osd-align-y']),
+        env.overlay and tostring(env.overlay.data:sub(1, 24)) or 'nil'))
 check('t57-report-on-api-state', api57().runtime ~= nil
     and api57().runtime.show_report == true,
     tostring(api57().runtime and api57().runtime.show_report))
@@ -3631,6 +3670,110 @@ check('t61-text-manual-pos-kept', env.props['sub-pos'] == 75, tostring(env.props
 r61c()
 end
 run_t61()
+
+--------------------------------------------------------------------
+-- T62+T63 淡入淡出事件（v1.0.17）：立即执行函数，避开主 chunk 200 局部变量上限
+--------------------------------------------------------------------
+do
+(function()
+--------------------------------------------------------------------
+-- T62 淡入淡出事件不采样（v1.0.17）：
+--   片头职员表常带 \fad(1000,200)，淡入中采样只会采到与背景混色的半透明
+--   像素（09.mkv 实证：白字黑边被混成 #728392，误判彩色并错套预设）。
+--   检测链必须跳过带 \fad/\fade 的事件，等干净对白再采样。
+--   夹具：淡入期间给「彩色帧」——若照旧采样就会套用预设（sub-color 变白）；
+--   随后干净对白给「白/黑帧」→ 保持原样并出报告，证明干净轮次确实采样了。
+--------------------------------------------------------------------
+local restore62 = fresh_script_env()
+set_tracks(false)
+env.props['sid'] = 1
+env.props['track-list'] = {{type = 'sub', id = 1}}   -- 内封：走像素采样
+env.opt_overrides['show_keep_original'] = true       -- 「保持原样」也弹报告，便于断言
+env.props['sub-text'] = ''                            -- 片头无对白
+local GRAY_ROWS62 = {
+    {GRAY, GRAY, GRAY, GRAY}, {GRAY, GRAY, GRAY, GRAY},
+    {GRAY, GRAY, GRAY, GRAY}, {GRAY, GRAY, GRAY, GRAY},
+}
+env.raw_shots = { subtitles = synth_frame(GRAY_ROWS62), video = synth_frame(GRAY_ROWS62) }
+load_script()
+env.events['file-loaded']()
+flush_timers()                       -- 首检：无对白 → 排重试
+-- 第一句出现的是 \fad 职员表；给彩色帧：修复前此刻采样 → 误判彩色 → 套预设
+env.props['sub-text'] = '本字幕由字幕社制作'
+env.props['sub-text-ass'] = '{\\fad(1000,200)}本字幕由字幕社制作'
+env.raw_shots = {
+    subtitles = synth_frame({
+        {YELLOW, GRAY, YELLOW, GRAY},
+        {GRAY, GRAY, GRAY, GRAY},
+        {BLACK, GRAY, YELLOW, GRAY},
+        {GRAY, GRAY, GRAY, GRAY},
+    }),
+    video = synth_frame(GRAY_ROWS62),
+}
+flush_timers()                       -- 重试 1：\fad → 跳过，不采样
+check('t62-fade-skip-1-no-sample', env.props['sub-color'] == nil,
+    tostring(env.props['sub-color']))
+flush_timers()                       -- 重试 2：仍 \fad → 跳过
+flush_timers()                       -- 重试 3：仍 \fad → 跳过（连跳已达上限 3）
+check('t62-fade-skip-3-no-sample', env.props['sub-color'] == nil,
+    tostring(env.props['sub-color']))
+check('t62-fade-skip-no-report', env.overlay == nil,
+    tostring(env.overlay and env.overlay.data))
+-- 职员表播完，第一句干净对白（白字黑边帧）出现
+env.props['sub-text'] = '正常对白'
+env.props['sub-text-ass'] = '正常对白'
+env.raw_shots = {
+    subtitles = synth_frame({
+        {WH, GRAY, WH, GRAY},
+        {GRAY, GRAY, GRAY, GRAY},
+        {BK, GRAY, WH, GRAY},
+        {GRAY, GRAY, GRAY, GRAY},
+    }),
+    video = synth_frame(GRAY_ROWS62),
+}
+flush_timers()                       -- 干净对白 → 采样 → 非彩色 → 保持原样
+check('t62-clean-dialogue-kept-original', env.props['sub-color'] == nil,
+    tostring(env.props['sub-color']))
+check('t62-clean-dialogue-reported',
+    env.overlay ~= nil and (env.overlay.data or ''):find('保持原样', 1, true) ~= nil,
+    env.overlay and env.overlay.data or 'nil')
+restore62()
+
+--------------------------------------------------------------------
+-- T63 连跳上限兜底（v1.0.17）：每句对白都带 \fad 的彩色字幕（部分字幕组
+--   给所有对白加淡入淡出）不能因跳过而永远检不出来——连续跳过 3 次
+--   之后必须照常采样，保住「彩色字幕自动转黑白」。
+--------------------------------------------------------------------
+local restore63 = fresh_script_env()
+set_tracks(false)
+env.props['sid'] = 1
+env.props['sub-text'] = '彩色对白'
+env.props['sub-text-ass'] = '{\\fad(300,300)}彩色对白'
+env.props['track-list'] = {{type = 'sub', id = 1}}
+env.raw_shots = {
+    subtitles = synth_frame({
+        {YELLOW, GRAY, YELLOW, GRAY},
+        {GRAY, GRAY, GRAY, GRAY},
+        {BLACK, GRAY, YELLOW, GRAY},
+        {GRAY, GRAY, GRAY, GRAY},
+    }),
+    video = synth_frame({
+        {GRAY, GRAY, GRAY, GRAY}, {GRAY, GRAY, GRAY, GRAY},
+        {GRAY, GRAY, GRAY, GRAY}, {GRAY, GRAY, GRAY, GRAY},
+    }),
+}
+load_script()
+env.events['file-loaded']()
+for _ = 1, 10 do
+    if #env.timers == 0 then break end
+    flush_timers()
+end
+-- 连跳 3 次后第 4 次照常采样：彩色 → 套用预设
+check('t63-fad-fallback-samples', env.props['sub-color'] == '#FFFFFF',
+    tostring(env.props['sub-color']))
+restore63()
+end)()
+end
 
 for _, r in ipairs(restore50) do r() end
 restore51(); restore49(); restore48()
