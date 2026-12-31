@@ -4931,6 +4931,23 @@ end)()
         not has_entry('PrimaryColour=&H00FFFFFF') and not seek_seen(),
         table.concat(env.props['sub-ass-style-overrides'] or {}, ', '))
     r61f()
+
+    -- ⑦ 断点续播：pt=20.3 且 sub-text 尚空（ASS 头与首句几乎同时到达）：
+    --    不得走零 seek 预判（重建会与 CN/JP 包投递撞车丢中字），交回原检测链
+    local r61g = fresh_script_env()
+    set_tracks(false)
+    env.props['sid'] = 1
+    env.props['sub-ass-override'] = 'scale'
+    env.props['path'] = 'http://127.0.0.1:11500/play/stream-01.mkv'
+    env.props['playback-time'] = 20.3
+    env.props['sub-text'] = ''
+    load_script()
+    fire_prop('sub-ass-extradata', HDR)
+    check('early-preapply-resume-not-early',
+        not has_entry('PrimaryColour=&H00FFFFFF') and not seek_seen()
+        and #env.periodic_timers == 0,
+        table.concat(env.props['sub-ass-style-overrides'] or {}, ', '))
+    r61g()
 end)()
 
 for _, r in ipairs(restore50) do r() end

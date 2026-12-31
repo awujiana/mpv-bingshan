@@ -1,5 +1,5 @@
 ---- uosc_subtitle_style.lua —— 内封字幕样式快速切换（uosc 菜单）
--- @version: 1.0.25
+-- @version: 1.0.26
 -- ⚠ 上面这行版本标记由 script-modules/updater.lua 读取，用来判定本地版本：
 --   本地 >= 远端时不更新、绝不降级。改动功能时请同步递增版本号，否则
 --   自更新会认为本地仍是旧版（或误判成同版本反复「已更新」）。
@@ -3996,18 +3996,36 @@ local function reapply_ass_track(header)
     if not switching then
         -- v1.0.24：流媒体加载期预判——pt=0 拿到头即在解码器 init 前写好预设样式，
         -- 免掉「等第一句像素 → 句中重建 → 回跳 seek」整条链。
+        -- ⚠ 只限真正冷启动窗口（pt ≤ 1s）：断点续播 / 定位起播时 ASS 头与首句
+        -- 几乎同时到达，即便此刻 sub-text 还空，写样式表触发的解码器重建仍会与
+        -- CN/JP 包投递撞车（真机实证只找回日文、中字整句丢失）。这类场景一律
+        -- 不做加载期预判，交回原检测链 + v1.0.23 eager 回退 seek 重 demux。
         if runtime.style_list_stream() and not runtime.style_list_busy()
+            and (mp.get_property_number('playback-time', -1) or -1) <= 1.0
             and preset.enabled and not runtime.reset_original
             and not (has_secondary_track() and preset.skip_dual) then
             local info = runtime.ass_header_preset_info(header)
             if info then
                 -- 首句未到、几何未知：禁止写单语样式 MarginV / JP.Fontsize 叠层，
                 -- 直到首句 sub-text 到达并由 ass_note_text 判定 layered / natural；
-                -- 预判期禁止 eager seek（首句竞态到达时走门禁挂起）
+                -- 预判期先禁止 eager seek（冷启动零回跳）。
                 runtime.single_geometry_unknown = true
                 runtime.early_preapply_active = true
                 apply_preset(true, true)
                 runtime.early_preapply_active = nil
+                -- 断点续播 / 定位起播时 ASS 头与首句几乎同时到达：预判调用期间
+                -- 首句进入句中 ⇒ 写入被门禁挂起；此时必须立刻接管挂起值走 eager
+                -- （立即写 + 回退句首重 demux）找回当前句，绝不能静默等到空档
+                -- ——否则当前句仍是原配色（真机 resuming pt=20.35 复现）。
+                if runtime.style_list_pending then
+                    local pending = runtime.style_list_pending
+                    runtime.style_list_pending = nil
+                    if runtime.style_list_timer then
+                        runtime.style_list_timer:kill()
+                        runtime.style_list_timer = nil
+                    end
+                    runtime.style_list_eager_write(pending)
+                end
                 runtime.early_preapplied = true
                 runtime.initial_sid_resolved = false
                 inspect_done = true
