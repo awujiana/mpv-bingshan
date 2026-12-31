@@ -4828,19 +4828,34 @@ end)()
         and env.props['sub-outline-color'] == '#000000',
         table.concat(env.props['sub-ass-style-overrides'] or {}, ', '))
     check('early-preapply-no-seek', not seek_seen(), tostring(seek_seen()))
-    check('early-preapply-report-shown',
-        (env.overlay and env.overlay.data or ''):find('已套用预设样式', 1, true) ~= nil,
+    -- v1.0.25：不提前写 MarginV / JP.Fontsize 叠层（首句前几何未知，
+    -- 原生 ASS 几何才是字幕组设计的紧贴排版；错误叠层会造成图 2 的间距/字号错乱）
+    local function bad_geometry()
+        for _, e in ipairs(env.props['sub-ass-style-overrides'] or {}) do
+            if e:find('MarginV=') or e:find('Fontsize=') then return e end
+        end
+        return nil
+    end
+    check('early-preapply-no-layout-override', bad_geometry() == nil,
+        tostring(bad_geometry()))
+    -- v1.0.25：加载期不弹左上报告，避免与 uosc_danmaku 启动提示撞字串行
+    check('early-preapply-no-osd-report',
+        (env.overlay and env.overlay.data or ''):find('已套用预设样式', 1, true) == nil,
         env.overlay and env.overlay.data or '')
-    -- 第一句出现时 inspect_done=true，不再触发像素检测/重试/回跳 seek
+    -- 第一句出现时 inspect_done=true，不再触发像素检测/重试/回跳 seek/几何修正写入
     local timers_before = #env.timers
-    local report_count = env.overlay.update_count
+    local report_count = env.overlay and env.overlay.update_count or 0
     fire_prop('sub-text', '会合\n待ち合わせ')
+    fire_prop('sid', 1)   -- auto 解析为实际轨：不是用户切轨，不得撤销预判重检
     fire_periodic(4)
     check('early-preapply-no-late-inspect',
-        #env.timers == timers_before and env.overlay.update_count == report_count
-        and has_entry('PrimaryColour=&H00FFFFFF') and not seek_seen(),
-        string.format('timers=%d/%d report=%d/%d seek=%s', #env.timers, timers_before,
-            env.overlay.update_count, report_count, tostring(seek_seen())))
+        #env.timers == timers_before
+        and (env.overlay and env.overlay.update_count or 0) == report_count
+        and has_entry('PrimaryColour=&H00FFFFFF') and not seek_seen()
+        and bad_geometry() == nil,
+        string.format('timers=%d/%d report=%d/%d seek=%s geom=%s',
+            #env.timers, timers_before, env.overlay and env.overlay.update_count or 0,
+            report_count, tostring(seek_seen()), tostring(bad_geometry())))
     r61a()
 
     -- ② 流 + 标准白字黑边头：不提前套用（仍走原检测，保持原样）

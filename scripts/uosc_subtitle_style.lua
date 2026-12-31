@@ -1,5 +1,5 @@
 ---- uosc_subtitle_style.lua —— 内封字幕样式快速切换（uosc 菜单）
--- @version: 1.0.24
+-- @version: 1.0.25
 -- ⚠ 上面这行版本标记由 script-modules/updater.lua 读取，用来判定本地版本：
 --   本地 >= 远端时不更新、绝不降级。改动功能时请同步递增版本号，否则
 --   自更新会认为本地仍是旧版（或误判成同版本反复「已更新」）。
@@ -929,6 +929,9 @@ end
 -- 丢弃挂起值（换文件：新文件的加载链会全量重算）
 function runtime.style_list_reset()
     runtime.style_list_pending = nil
+    runtime.single_geometry_unknown = false
+    runtime.early_preapplied = false
+    runtime.initial_sid_resolved = false
     if runtime.style_list_timer then
         runtime.style_list_timer:kill()
         runtime.style_list_timer = nil
@@ -1224,6 +1227,12 @@ end
 local function single_language_style_entries()
     local by_lang = single_language_styles()
     if not by_lang or single_style.released then return {} end
+    -- v1.0.25：流媒体加载期 ASS 头预判发生在首句之前，此时尚无法从
+    -- sub-text/ass-full 判定 layered / natural 几何；若照常写显式 MarginV 与
+    -- JP.Fontsize 叠层，会把原版紧贴排版改成错误间距/缩小日文，且流上后续
+    -- 清理会被写入门推迟到空档 ⇒ 首句（乃至整段）保持错误几何。
+    -- 此窗口内一律不写单语样式布局键，让解码器直接用原生 ASS 几何。
+    if runtime.single_geometry_unknown then return {} end
     local info = ass_style_info()
     local cn = by_lang.cn
     local bottom = by_lang.jp or by_lang.en
@@ -1616,8 +1625,9 @@ local function apply_style_channel(target_style)
     end
     for _, v in ipairs(want) do merged[#merged + 1] = v end
     if not same_list(cur_list, merged) then
-        if runtime.style_list_eager then
-            -- v1.0.23：套用类（预设/字体/颜色等）写入立即生效并回退找回当前句
+        if runtime.style_list_eager and not runtime.early_preapply_active then
+            -- v1.0.23：套用类（预设/字体/颜色等）写入立即生效并回退找回当前句；
+            -- v1.0.25：加载期 ASS 头预判绝不 seek（若首句竞态到达则挂起等空档）
             runtime.style_list_eager_write(merged)
         else
             runtime.style_list_write(merged)
@@ -3991,16 +4001,25 @@ local function reapply_ass_track(header)
             and not (has_secondary_track() and preset.skip_dual) then
             local info = runtime.ass_header_preset_info(header)
             if info then
+                -- 首句未到、几何未知：禁止写单语样式 MarginV / JP.Fontsize 叠层，
+                -- 直到首句 sub-text 到达并由 ass_note_text 判定 layered / natural；
+                -- 预判期禁止 eager seek（首句竞态到达时走门禁挂起）
+                runtime.single_geometry_unknown = true
+                runtime.early_preapply_active = true
                 apply_preset(true, true)
+                runtime.early_preapply_active = nil
+                runtime.early_preapplied = true
+                runtime.initial_sid_resolved = false
                 inspect_done = true
                 inspect_attempts = 0
                 fad_skip_count = 0
                 local internal_id = current_internal_id()
                 if internal_id then inspected_internal[internal_id] = true end
-                runtime.last_report_show = runtime.show_report
-                if runtime.last_report_show then
-                    flash_tl(preset_report(info, true, false), o.report_ms or 6000)
-                end
+                -- v1.0.25：加载期无感预判不弹左上角报告——此刻 uosc_danmaku 等
+                -- 第三方脚本正显示 3s 启动提示，共用 \an7 左上 overlay 会互相
+                -- 覆盖串行（真机截图实证）。自动套用结果直接体现在第一句画面上，
+                -- 排查可用 SUBSTYLE_GATE_DEBUG=1 / API 快照。
+                runtime.last_report_show = false
                 runtime.gate_log('EARLY-PREAPPLY', info.color .. '/' .. info.outline_color)
             end
         end
@@ -4053,6 +4072,9 @@ end
 -- 只在行数变大时更新，重复触发无害；字号基准始终只取最下面一行。
 local function ass_note_text(val)
     if type(val) ~= 'string' or val == '' then return end
+    -- v1.0.25：首句已到，ASS 头预判期的「几何未知」状态解除，后续按
+    -- layered / natural 判据决定是否写单语样式布局键
+    runtime.single_geometry_unknown = false
     if bilingual_text_seen(val) then preserve_bilingual_now() end
     -- 从 sub-text/ass-full 的原始 Dialogue 行判断中文/日文事件 Layer 是否不同：
     -- 不同 Layer 时 libass 不做碰撞重排，原生 MarginV 已是字幕组设计好的紧贴
@@ -4297,6 +4319,18 @@ local function reinspect_track()
     mp.add_timeout(0.1, function() run_inspect() end)
 end
 local function on_sub_track_change()
+    runtime.gate_log('TRACK-CHANGE', string.format('sid=%s sec=%s',
+        tostring(mp.get_property('sid')), tostring(mp.get_property('secondary-sid'))))
+    -- v1.0.25：mpv 把 sid=auto 解析成实际轨（或从定位点起播后首报 sid）不是
+    -- 用户切轨；加载期已按 ASS 头预判时不得撤销 inspect_done / 清自动预设重检
+    -- （否则在句中重检套用会触发无谓的 eager 回退 seek）
+    if runtime.early_preapplied and not runtime.initial_sid_resolved then
+        local sid_now = mp.get_property('sid')
+        if sid_now ~= nil and sid_now ~= 'auto' then
+            runtime.initial_sid_resolved = true
+            return
+        end
+    end
     reinspect_track()
     -- v1.0.12：部分 mpv 版本切轨不重发 sub-ass-extradata，延迟补读一次，
     -- 保证 Fontsize / PlayResY 不会残留上一条轨的绝对值。
