@@ -1,5 +1,5 @@
 ---- uosc_subtitle_style.lua —— 内封字幕样式快速切换（uosc 菜单）
--- @version: 1.0.15
+-- @version: 1.0.23
 -- ⚠ 上面这行版本标记由 script-modules/updater.lua 读取，用来判定本地版本：
 --   本地 >= 远端时不更新、绝不降级。改动功能时请同步递增版本号，否则
 --   自更新会认为本地仍是旧版（或误判成同版本反复「已更新」）。
@@ -110,6 +110,11 @@
 --     分支 clamp 到 2.0，等于放任把字幕推出画面。现在统一钳到
 --     ass_pos_shift_max（默认 1.06 ≈ 1/0.94 减去描边余量），黑边贴合的
 --     反解也走同一上限；到达上限后继续点「下移」会明确提示，不静默吞掉。
+--   * 中日双语保持层级（v1.0.16）：共享 Fontsize / PlayResY 会把「中文大、
+--     日文小」的多 Style 原样压成同一字号，并把双轨一起位移到贴在一起。
+--     识别为中日双语后关闭这两个共享通道：双轨交给 mpv 原生
+--     secondary-sub-scale 缩小日语、sub-pos 拉开距离；单轨只用对白里的
+--     假名+汉字或 Style 名判定语言，完全保留 ASS 原字号/原始行距。
 --
 -- 入口（script-message）：
 --   open-menu       打开 uosc 菜单（未检测到 uosc 时降级为循环切换）
@@ -172,7 +177,7 @@ local o = {
     preset_skip_dual = true,  -- 双语字幕（同时存在次字幕轨）时默认不套用、不改颜色
     preset_color = '#FFFFFF',
     preset_outline_color = '#000000',
-    preset_outline = 2,
+    preset_outline = 3,
     preset_font = '',         -- 空 = 不指定
     preset_size = 0,          -- 0 = 不指定（720p 等效像素）
     preset_bold = 'keep',     -- keep/on/off
@@ -251,6 +256,18 @@ local runtime = {
     show_keep_original = o.show_keep_original and true or false,
     last_report_show = false,  -- 本次 run_inspect 是否真的弹了左上角报告（供 API / 门禁验证）
     report_shown = 0,   -- 实际输出过几次左上角消息；供 API / 真机门禁验证开关
+    -- 用户在本文件点了「恢复默认」：当前视频保持字幕原样，不再自动套用黑白预设；
+    -- 换文件（file-loaded）或手动「重新检测字幕样式」时解除。
+    reset_original = false,
+    -- v1.0.18：识别到「日文/英文事件在前、中文事件在后」时，libass 原生碰撞
+    -- 已能把中文顶到日文上方并保持字幕组原本的紧贴行距；此时不再写 MarginV
+    -- 覆盖（否则会把行距强制拉大），只保留 JP 字号缩小与描边封顶。
+    single_natural_order = false,
+    -- v1.0.19 真机实证：内封双语常把中文事件放更高 Layer（CN=1 / JP=0），
+    -- libass 不把不同 Layer 的事件做碰撞重排，字幕组原生 MarginV（CN50/JP10）
+    -- 已得到中文在上、日文在下的紧贴行距；此时若再写 MarginV/缩小 JP 字号
+    -- 反而把两行拉宽。检测到不同 Layer 后完全保留原版几何（只保留描边封顶）。
+    single_layered_native = false,
 }
 
 --------------------------------------------------------------------
@@ -561,6 +578,25 @@ local in_reset_window = false -- end-file 期间 mpv 会按 reset-on-next-file �
 -- CN+JP 双语自动布局（per-file 覆盖层）：非 nil 时 apply_all 用布局值写两轨位置/缩放，
 -- 用户手动设位置/缩放或外部改动即置 nil 关闭。不写状态文件、不跨文件泄漏。
 local layout = nil
+-- v1.0.16：已识别为中日双语。共享的 ASS Fontsize/PlayResY 会把多 style 的
+-- 原始字号层级压平，并吃掉 secondary-sub-scale ⇒ 日语和中文一样大、贴在一起。
+-- 双轨交给 mpv 原生 sub-pos/scale；单轨禁止全局 Fontsize/PlayResY 压平，
+-- v1.0.18 起只允许 single_style 对已识别的 CN/EN/JP 主对白 Style 定向覆盖。
+local bilingual_preserve = false
+-- 前向声明：single_language_style_entries 需要读取用户的「双语行距预设」
+-- （preset.single_spacing = native / legacy），preset 实例在预设区才初始化。
+local preset
+-- v1.0.18：单轨双语的按 Style 排版。用户手动改位置/缩放后本文件内让位；
+-- 与双轨 layout 分开，避免把布局值误写进 sub-scale。
+-- v1.0.18：行距自适应用参数。libass 的行盒碰撞阈值实测 = 下排字号 + 2×描边
+-- （Noto Sans CJK 52/描边3 → 58；52/描边1 → 54；六种字体在 1080p 下一致）。
+-- 低于该差值会触发 libass 碰撞避让，把日文整行顶到中文上方造成错序。
+-- 按用户取舍再收紧：主对白描边压到 ≤1，日文在 dual_layout_scale 限缩后的
+-- 有效字号上再 ×0.85（52 → 44），行距 = 字号 + 2×实际描边 + 呼吸间距
+-- （≥2 单位或字号的 4%，向下取整），随字号 / 描边 / 分辨率自动伸缩。
+local single_style = {released = false, managed_keys = {},
+    outline_cap = 3, jp_size_ratio = 0.85,
+    line_gap_ratio = 0.04, min_line_gap = 2}
 -- 上下黑边贴合（v1.0.7，per-file 覆盖层）：检测到视频内嵌上下黑条时，
 -- {top, bottom, scale, margin_y}；不写状态文件、不跨文件泄漏。
 -- 优先级高于 CN+JP 布局（黑边贴合要求主轨 100 / 次轨 0，天然分列上下）。
@@ -572,12 +608,9 @@ local barfit_gen = 0   -- 切文件后作废上个文件遗留的黑边检测定
 local ass_pending = false
 local disable_barfit   -- 前向声明：adopt_external / set_pos / set_scale 要调用
 local refresh_barfit   -- 前向声明：file-loaded 与菜单消息要调用
--- 检测报告文案缓存：黑边贴合要触发 OSD 微扰重绘，会用空白 show-text 覆盖
--- 左上角报告；重绘后必须把报告补回来，否则用户看不到检测结果。
-local last_report_text = nil
-local report_clear_timer = nil
 local function barfit_active()
-    return runtime.bar_fit and barfit ~= nil
+    -- 双语文件交给原生布局/原始 ASS 字号，黑边贴合会把两轨拉成同一缩放。
+    return runtime.bar_fit and barfit ~= nil and not bilingual_preserve
 end
 
 -- 样式检测状态与前向声明（reset_style / file-loaded / sub-text 观察器都要用）：
@@ -592,6 +625,13 @@ local inspect_armed = false     -- 首检(inspect_delay)是否已跑过；跑过
 -- 若不加总上限，字幕始终不可采样（如 sub-visibility=no）时会无界重试、反复截图。
 local inspect_total = 0
 local INSPECT_TOTAL_CAP = 100
+-- v1.0.17：带 \fad/\fade 的事件（片头职员表、淡入特效字幕）在淡入中采样只会
+--   采到与背景混色的半透明像素（09.mkv 实证：职员表 \fad(1000,200) 淡入 1s，
+--   首次采样把白字黑边混成 #728392/#0E2232，误判彩色并错套预设）。这类事件
+--   本轮不采样，等干净对白再检；连续跳过 INSPECT_FAD_SKIP_MAX 次后照常采样，
+--   保住「每句对白都带 \fad 的彩色字幕」仍能被识别转黑白。
+local fad_skip_count = 0
+local INSPECT_FAD_SKIP_MAX = 3
 local sub_text_was_empty = true -- 上一帧 sub-text 是否为空（用于识别「新一段对白开始」）
 -- v1.0.8：按轨记录检测结果，使「文件里每一条内封字幕轨」都至少被检查一次。
 -- key = track-list 的 sub 轨 id，value = 该轨是否已成功检出（nil = 尚未检查）。
@@ -611,6 +651,7 @@ local function adopt_external(prop, track_key, field)
         if math.abs(v - state[track_key][field]) < 0.001 then return end
         state[track_key][field] = v
         layout = nil   -- 用户从外部(r/t 键/其它脚本)改了位置/缩放 ⇒ 关闭本次文件的自动布局
+        single_style.released = true
         disable_barfit()  -- 同理让出黑边贴合，并还原共享的 sub-margin-y
         save_state()
     end
@@ -675,7 +716,7 @@ local function read_track_fields(data, track)
         track.pos_owned = true    -- 状态文件里的位置 = 用户通过本脚本设过的
     end
     if type(data.scale) == 'number' then track.scale = clamp(data.scale, SCALE_MIN, SCALE_MAX) end
-    -- 样式字段缺失（含旧版状态文件）一律按「原样」处理
+    -- 样式字段缺失一律按「原样」处理
     if type(data.font) == 'string' and data.font ~= '' then track.font = data.font end
     if type(data.size) == 'number' then track.size = data.size end
     if type(data.bold) == 'boolean' then track.bold = data.bold end
@@ -701,26 +742,15 @@ local function load_state()
         msg.warn('state file corrupt, ignored: ' .. path)
         return
     end
-    if type(data.main) == 'table' or type(data.sec) == 'table' then
-        -- 新格式：{main={...}, sec={...}, target=, version=}
-        if type(data.main) == 'table' then read_track_fields(data.main, state.main) end
-        if type(data.sec) == 'table' then read_track_fields(data.sec, state.sec) end
-        if data.target == 'sec' then state.target = 'sec' end
-        if type(data.version) ~= 'number' then
-            -- 旧版状态文件：sec.pos 来自脚本硬编码的 100（mpv 对次字幕的默认其实是
-            -- 0=顶部），并非用户意图 ⇒ 放弃归属权，回落到 mpv 当前值
-            local cur = mp.get_property_number('secondary-sub-pos', -1)
-            state.sec.pos = clamp(cur >= 0 and cur or o.sec_pos_default, POS_MIN, POS_MAX)
-            state.sec.pos_owned = false
-            msg.info('legacy state: sec.pos released to mpv value ' .. tostring(state.sec.pos))
-        end
-    else
-        -- 旧版扁平格式迁移：{pos,scale,sec_pos,font,size,bold}
-        read_track_fields(data, state.main)
-        state.sec.pos = clamp(type(data.sec_pos) == 'number' and data.sec_pos or o.pos_default,
-                              POS_MIN, POS_MAX)
-        msg.info('migrated legacy sub-style state file')
+    if type(data.main) ~= 'table' or type(data.sec) ~= 'table'
+        or data.version ~= 2 then
+        -- 无兼容政策（v1.0.18）：只认 version=2 状态文件，旧格式一律忽略重置
+        msg.warn('state file format unsupported, ignored: ' .. path)
+        return
     end
+    if type(data.main) == 'table' then read_track_fields(data.main, state.main) end
+    if type(data.sec) == 'table' then read_track_fields(data.sec, state.sec) end
+    if data.target == 'sec' then state.target = 'sec' end
     -- 目标轨保护：选了次字幕但当前文件没有次字幕轨时退回主字幕
     if state.target == 'sec' and not has_secondary_track() then
         state.target = 'main'
@@ -800,11 +830,208 @@ local function strip_managed(list)
                 for _, k in ipairs(MANAGED_OVERRIDE_KEYS) do
                     if key == k then managed = true; break end
                 end
+                if single_style.managed_keys[key] then managed = true end
             end
             if not managed then kept[#kept + 1] = entry end
         end
     end
     return kept
+end
+
+--------------------------------------------------------------------
+-- v1.0.22 样式表写入门（仅流媒体：防句中重建丢句）
+--   真机实证（torrserver 流 + CR WEB-DL 内封简日双语单轨）：第一句双语显示中
+--   写 sub-ass-style-overrides（双语识别 / extradata 补应用 / 预设套用）会触发
+--   字幕解码器重建；流上已消费的字幕包无法像本地文件那样从 demuxer 队列重读，
+--   重建后新解码器拿不到该包 —— 首句中字整句丢失（只剩日文），seek 回去重新
+--   demux 才恢复；本地文件播放中全程无此现象（包仍可重读，历届 E2E 因此从未
+--   复现）。v1.0.22 真机补充实验：**暂停中本地文件**写列表同样会丢当前句
+--   （重建后渲染层立即清空，重读要等恢复播放 demux），因此门禁对暂停同样
+--   生效（暂停不计龄，落盘推迟到恢复播放后的空档）。
+--   适用范围（v1.0.22 定稿）：**仅流媒体**。本地文件一律立即写 —— 行为与
+--   v1.0.21 完全一致（E2E 374 项契约不回退）；流上句中写入才挂起。
+--   v1.0.23 补充「套用类」路径：预设/字体/颜色等用户可感知的样式变更在流上
+--   句中改为立即写 + 回退 seek 重 demux 找回当前句（见 style_list_eager_write），
+--   否则第一句永远套不上样式（检测必须等第一句的像素）。后台维护链仍挂起。
+--   门规则（流媒体）：播放中有事件正在显示（sub-text / secondary-sub-text
+--   非空）时写入挂起，等「两句之间的空档」再落盘；暂停时不计龄（画面静止，
+--   推迟无害，且暂停中落盘会清空画面字幕）；连续对白没有空档时最多
+--   20 tick（5s）兜底落盘，保证样式最终一定生效。
+--   挂起值同时作为「当前应生效列表」：后写者必须基于它合并，否则互相冲掉。
+--   例外：播放尚未开始（playback-time < 0，file-loaded 加载链）立即写 ——
+--   此刻写字幕轨初始化才能读到；end-file 清场也强制立即写。
+--   ⚠ 状态与函数挂在既有 runtime 表上：主 chunk 已顶满 LuaJIT 200 局部量上限，
+--     不得新增顶层 local（历届教训见 schedule_font_rebuild / with_env 注释）。
+--------------------------------------------------------------------
+-- 「当前应生效」的列表：有挂起写入时读挂起值
+function runtime.style_list_current()
+    return runtime.style_list_pending
+        or mp.get_property_native('sub-ass-style-overrides')
+end
+
+-- 当前文件是否流媒体：网络协议头（http/ftp/rtsp/rtmp/mms/udp/rtp/tcp/sftp），
+-- 或 demuxer 走网络。流上重建才丢已消费包。
+-- ⚠ 不能用「任意 xxx://」判定：E2E 与本地测试大量使用 av://lavfi: 合成源，
+--   那是本地解码器（包可重读），误判成流会让句中写入被错误挂起
+--   （v1.0.22 开发期间 E2E preset/pos/probe 组 26 项失败的根因）。
+function runtime.style_list_stream()
+    local path = mp.get_property('stream-open-filename')
+        or mp.get_property('path') or ''
+    if path:match('^https?://') or path:match('^ftps?://')
+        or path:match('^rts[pt]://') or path:match('^rtmp[stw]?://')
+        or path:match('^mms?s?://') or path:match('^[ust]dp://')
+        or path:match('^tcp://') then
+        return true
+    end
+    return mp.get_property_bool('demuxer-via-network', false)
+end
+
+-- 调试输出（SUBSTYLE_GATE_DEBUG=1）：门禁判定与落盘时序排查用
+-- ⚠ 必须挂 runtime 表：主 chunk 顶满 200 局部量上限，不得新增 local
+runtime.style_list_dbg = os.getenv('SUBSTYLE_GATE_DEBUG') == '1'
+function runtime.gate_log(tag, detail)
+    if not runtime.style_list_dbg then return end
+    print(string.format('[SLG] %s pt=%s pause=%s main=%q sec=%q %s', tag,
+        tostring(mp.get_property_number('playback-time', -1)),
+        tostring(mp.get_property_bool('pause', false)),
+        mp.get_property('sub-text') or '', mp.get_property('secondary-sub-text') or '',
+        detail or ''))
+end
+
+-- 是否处于「句中」（重建会丢当前句的窗口；仅流媒体适用，本地恒 false）
+function runtime.style_list_busy()
+    if not runtime.style_list_stream() then
+        return false    -- 本地文件：包可重读，不丢句，立即写（v1.0.21 行为）
+    end
+    if (mp.get_property_number('playback-time', -1) or -1) < 0 then
+        return false    -- 播放未开始：加载链写入正是为了让解码器 init 读到
+    end
+    local main = mp.get_property('sub-text')
+    if main ~= nil and main ~= '' then return true end
+    local sec = mp.get_property('secondary-sub-text')
+    if sec ~= nil and sec ~= '' then return true end
+    return false
+end
+
+-- 落盘挂起值（若有）
+function runtime.style_list_flush()
+    if runtime.style_list_timer then
+        runtime.style_list_timer:kill()
+        runtime.style_list_timer = nil
+    end
+    local v = runtime.style_list_pending
+    if v == nil then return end
+    runtime.style_list_pending = nil
+    mp.set_property_native('sub-ass-style-overrides', v)
+    runtime.gate_log('FLUSH', '#=' .. #v)
+end
+
+-- 丢弃挂起值（换文件：新文件的加载链会全量重算）
+function runtime.style_list_reset()
+    runtime.style_list_pending = nil
+    if runtime.style_list_timer then
+        runtime.style_list_timer:kill()
+        runtime.style_list_timer = nil
+    end
+    if runtime.style_list_redisplay_timer then
+        runtime.style_list_redisplay_timer:kill()
+        runtime.style_list_redisplay_timer = nil
+    end
+end
+
+-- 带防丢句的写入；force=true 绕过空档判断（end-file 清场）
+function runtime.style_list_write(value, force)
+    if force or not runtime.style_list_busy() then
+        runtime.gate_log(force and 'WRITE(force)' or 'WRITE(immediate)', '#=' .. #value)
+        runtime.style_list_flush()
+        mp.set_property_native('sub-ass-style-overrides', value)
+        return
+    end
+    runtime.gate_log('DEFER', '#=' .. #value)
+    runtime.style_list_pending = value
+    runtime.style_list_age = 0
+    if not runtime.style_list_timer then
+        -- mpv 的 Lua 定时器对象被 GC 后会停摆，必须保留引用（见 schedule_font_rebuild）
+        runtime.style_list_timer = mp.add_periodic_timer(0.25, function()
+            if not runtime.style_list_pending then return end
+            -- 暂停中画面静止，推迟无害：不计龄（挂起等恢复播放后的空档）
+            if mp.get_property_bool('pause', false) then return end
+            runtime.style_list_age = runtime.style_list_age + 1
+            if (not runtime.style_list_busy()) or runtime.style_list_age >= 20 then
+                runtime.gate_log(runtime.style_list_busy() and 'FLUSH(age-cap)' or 'FLUSH(gap)')
+                runtime.style_list_flush()
+            end
+        end)
+    end
+end
+
+--------------------------------------------------------------------
+-- v1.0.23 套用类写入的「立即生效 + 回退找回」路径
+--   v1.0.22 门禁的代价：自动预设的检测（像素采样）必须等第一句显示后才能跑，
+--   写入落在句中只能挂起 → 第一句保持原样式（用户报障「没有应用上第一句」）。
+--   流上句中要让当前句立刻换样式，只有「立即写（触发重建丢包）→ seek 回句首
+--   强制重新 demux」一条路：seek 会把已消费的字幕包重新投递给新解码器（用户
+--   原始报障「seek 回去就有了」即此机制），当前句带新样式完整重显。
+--   适用：runtime.style_list_eager 标记的「套用类」写入（apply_preset 自动/
+--   手动、set_font/size/bold/color/outline 等用户操作）。条件（全部满足才走）：
+--   流媒体 ∧ 句中（busy）∧ 能读到 sub-start ∧ 句龄 ≤ 2s（回退幅度有界）。
+--   其余情况回落 style_list_write 原路径（本地立即 / 流上挂起）。
+--   回退 seek 的可见代价：播放位置回跳句龄（≤2s，一般 ~1.2s），音视频从句首
+--   重放；目标点在 demuxer 回退缓存内（默认 50MiB），不触发网络重缓冲。
+function runtime.style_list_eager_write(value)
+    local pt = mp.get_property_number('playback-time', -1) or -1
+    local sub_start = mp.get_property_number('sub-start', -1) or -1
+    local eligible = runtime.style_list_busy() and sub_start >= 0
+        and (pt - sub_start) <= 2.0
+        and not mp.get_property_bool('pause', false)
+    if not eligible then
+        return runtime.style_list_write(value)
+    end
+    -- 回退目标 = 当前句**所有事件**的最早起始时间 − 0.1s。⚠ 不能用 sub-start+ε：
+    -- 单轨双语是 CN/JP 两个事件（起始可能相差零点几秒），mpv 的 sub-start 未必
+    -- 是最早的那个，且目标若落在某包之后、关键帧又夹在中间，该包就不会被重投
+    -- （真机实证：target=sub-start+0.05 只找回日文、中字仍丢）。目标早于最早包
+    -- 则 seek 的关键帧重读必然覆盖全部字幕包。ass-full 解析失败时退回 sub-start。
+    local target = sub_start - 0.3
+    local full = mp.get_property('sub-text/ass-full')
+    if type(full) == 'string' and full ~= '' then
+        local earliest
+        for line in full:gmatch('[^\r\n]+') do
+            local start_text = line:match('^%s*Dialogue:%s*[^,]+,([^,]*),')
+            if start_text then
+                local h, m, s = start_text:match('^(%d+):(%d+):([%d%.]+)$')
+                if h and m and s then
+                    local t = tonumber(h) * 3600 + tonumber(m) * 60 + tonumber(s)
+                    if t and (not earliest or t < earliest) then earliest = t end
+                end
+            end
+        end
+        if earliest then target = math.max(0, earliest - 0.1) end
+    end
+    runtime.gate_log('EAGER-WRITE', string.format('#=%d elapsed=%.2f target=%.3f',
+        #value, pt - sub_start, target))
+    runtime.style_list_flush()
+    mp.set_property_native('sub-ass-style-overrides', value)
+    if runtime.style_list_redisplay_timer then
+        runtime.style_list_redisplay_timer:kill()
+    end
+    -- 0.1s 后回退 seek：让属性触发的解码器重建先落定，seek 重 demux 时新解码器
+    -- 必读到新列表；重投的当前句即带新样式。定时器引用必须持有（GC 停摆教训）。
+    runtime.style_list_redisplay_timer = mp.add_timeout(0.1, function()
+        runtime.style_list_redisplay_timer = nil
+        runtime.gate_log('REDISPLAY-SEEK', string.format('target=%.3f', target))
+        mp.commandv('seek', string.format('%.3f', target), 'absolute+exact')
+    end)
+end
+
+-- 「套用类」用户操作标记：标记期间的样式表写入走 eager 路径（见上）。
+-- pcall 保证链中报错也不会把标记泄漏给后续后台写入。
+function runtime.style_list_apply_eager(fn, ...)
+    runtime.style_list_eager = true
+    local ok, res = pcall(fn, ...)
+    runtime.style_list_eager = nil
+    if not ok then error(res, 0) end
+    return res
 end
 
 local function style_equal(a, b)
@@ -819,14 +1046,23 @@ local function has_style(t)
         or t.color ~= nil or t.outline ~= nil or t.outline_color ~= nil
 end
 
--- force 只对字体/字号有必要（粗体走列表即可，force 反而会额外扁平配色）
+-- force 只对显式字号/描边有必要（v1.0.18 起字体/颜色不再触发 force：
+-- force 用 sub-font-size 统一渲染对白，会把多 Style 字号层级压平——
+-- 用户实机报障 Dial-CN=78/Dial-JP=52 渲染成同字号；字体走样式表
+-- FontName、颜色走样式表 PrimaryColour/OutlineColour，字号层级保留）
 local function needs_force(t)
-    return t.font ~= nil or t.size ~= nil or t.color ~= nil
-        or t.outline ~= nil or t.outline_color ~= nil
+    return t.size ~= nil or t.outline ~= nil
 end
 
 -- 某轨是否应当启用 force：该轨有字体/字号样式，且（它是目标轨 或 与目标轨样式相同）
 local function wants_force(t)
+    -- v1.0.18：双语文件禁用 force —— force 用 sub-font-size 统一渲染对白，
+    -- 会把样式表的 CN/JP 字号层级压平、彩色样式被统一配色（用户实机报障实证：
+    -- font=Noto 状态下 force 开启，Dial-CN=78 与 Dial-JP=52 渲染成同字号）。
+    -- 字体/颜色改走样式表定向覆盖（per-style FontName / PrimaryColour）。
+    -- 内联 \1c 强调词/歌词因此保留原色：歌词不是对白对话字幕，样式表
+    -- 覆盖不了内联标签，用户确认接受（2026-12-15）。
+    if bilingual_preserve then return false end
     return needs_force(t) and (t == cur() or style_equal(t, cur()))
 end
 
@@ -848,14 +1084,46 @@ local function ass_style_info()
     local extra = mp.get_property('sub-ass-extradata')
     if type(extra) ~= 'string' or extra == '' then return nil end
     local playres_y, default_fs, max_fs
+    local styles = {}
+    local columns = nil
     for line in extra:gmatch('[^\r\n]+') do
         local y = line:match('^%s*PlayResY%s*:%s*(%d+%.?%d*)')
         if y then playres_y = tonumber(y) end
+        local format = line:match('^%s*Format%s*:%s*(.*)$')
+        if format and format:lower():find('fontsize', 1, true) then
+            columns = {}
+            local index = 0
+            for field in format:gmatch('[^,]+') do
+                index = index + 1
+                columns[field:lower():gsub('^%s+', ''):gsub('%s+$', '')] = index
+            end
+        end
         if line:match('^%s*Style%s*:') then
             local name, fs = line:match(
                 '^%s*Style%s*:%s*([^,]-),%s*[^,]-,%s*(%d+%.?%d*)')
             local n = fs and tonumber(fs) or nil
+            local alignment, margin_v, fontname, outline
+            if columns then
+                local values = {}
+                local body = line:match('^%s*Style%s*:%s*(.*)$') or ''
+                for value in (body .. ','):gmatch('(.-),') do
+                    values[#values + 1] = value:gsub('^%s+', ''):gsub('%s+$', '')
+                end
+                local a = columns.alignment and values[columns.alignment]
+                local m = columns.marginv and values[columns.marginv]
+                local ol = columns.outline and values[columns.outline]
+                alignment = a and tonumber(a) or nil
+                margin_v = m and tonumber(m) or nil
+                outline = ol and tonumber(ol) or nil
+                -- v1.0.18：@ 前缀 = 竖排字体（字形旋转 90°），覆盖字体时必须保住
+                fontname = columns.fontname and values[columns.fontname] or nil
+            end
             if n and n > 0 then
+                styles[#styles + 1] = {
+                    name = name or '', fontsize = n,
+                    alignment = alignment, margin_v = margin_v,
+                    fontname = fontname, outline = outline,
+                }
                 if not max_fs or n > max_fs then max_fs = n end
                 if name and name:lower() == 'default' then default_fs = n end
             end
@@ -864,7 +1132,179 @@ local function ass_style_info()
     if not (default_fs or max_fs) then return nil end
     return {playres_y = (playres_y and playres_y > 0) and playres_y or nil,
             base_fontsize = default_fs or max_fs,
-            max_fontsize = max_fs}
+            max_fontsize = max_fs,
+            styles = styles}
+end
+
+-- v1.0.16：单轨双语的字幕组常用 Style 名区分语言（Chinese/Japanese、
+-- 中文/日文、CN/JP…）。识别到后就别再用共享 Fontsize 压平它们的字号层级。
+local function ass_style_lang_hint(name)
+    local s = tostring(name or ''):lower()
+    if s:find('english', 1, true) or s:find('eng', 1, true)
+        or s:find('英文', 1, true) or s:find('英语', 1, true)
+        or s:find('^en', 1) or s:find('[%-%s_]en$', 1)
+        or s:find('[%-%s_]en[%-%s_]', 1) then
+        return 'en'
+    end
+    if s:find('japanese', 1, true) or s:find('jpn', 1, true)
+        or s:find('日本語', 1, true) or s:find('日文', 1, true)
+        or s:find('日语', 1, true)
+        or s:find('^jp', 1) or s:find('[%-%s_]jp$', 1)
+        or s:find('[%-%s_]jp[%-%s_]', 1) then
+        return 'jp'
+    end
+    if s:find('chinese', 1, true) or s:find('mandarin', 1, true)
+        or s:find('chi', 1, true) or s:find('zho', 1, true)
+        or s:find('中文', 1, true) or s:find('汉语', 1, true)
+        or s:find('漢語', 1, true) or s:find('简体', 1, true)
+        or s:find('簡體', 1, true) or s:find('繁体', 1, true)
+        or s:find('繁體', 1, true)
+        or s:find('^cn', 1) or s:find('[%-%s_]cn$', 1)
+        or s:find('[%-%s_]cn[%-%s_]', 1) then
+        return 'cn'
+    end
+    return nil
+end
+
+local function ass_single_bilingual()
+    if not o.dual_layout or has_secondary_track() then return false end
+    local info = ass_style_info()
+    if not info or not info.styles or #info.styles < 2 then return false end
+    local cn, lower = false, false
+    for _, s in ipairs(info.styles) do
+        local h = ass_style_lang_hint(s.name)
+        if h == 'cn' then cn = true elseif h == 'jp' or h == 'en' then lower = true end
+    end
+    return cn and lower
+end
+
+-- v1.0.18：单轨双语的主对白 Style 排版。只选底部对齐的 CN/EN/JP Style，
+-- 跳过 Top / OP / ED / IN / Staff / Sign 等非主对白，避免移动歌词和注释。
+
+local function main_dialogue_lang_hint(style_name, alignment)
+    if alignment ~= 1 and alignment ~= 2 and alignment ~= 3 then return nil end
+    local name = tostring(style_name or '')
+    local lower = name:lower()
+    if lower:find('top', 1, true) or lower:find('staff', 1, true)
+        or lower:find('note', 1, true) or lower:find('screen', 1, true)
+        or lower:find('title', 1, true) or lower:find('sign', 1, true)
+        or lower:find('fx', 1, true) or lower:find('ruby', 1, true)
+        or lower:find('comment', 1, true) or lower:find('karaoke', 1, true)
+        or name:find('顶部', 1, true) or name:find('片头', 1, true)
+        or name:find('片尾', 1, true) then return nil end
+    if lower:match('^op[%s%-_]') or lower:match('^ed[%s%-_]')
+        or lower:match('^in[%s%-_]') or lower:match('^op$')
+        or lower:match('^ed$') or lower:match('^in$') then return nil end
+    return ass_style_lang_hint(name)
+end
+
+local function single_language_styles()
+    if not o.dual_layout or has_secondary_track() or track_info() ~= 'ass' then return nil end
+    local info = ass_style_info()
+    if not info then return nil end
+    local by_lang = {}
+    for _, style in ipairs(info.styles) do
+        local lang = main_dialogue_lang_hint(style.name, style.alignment)
+        local candidate = lang and by_lang[lang]
+        if lang and (not candidate or style.fontsize > candidate.fontsize) then
+            by_lang[lang] = style
+        end
+    end
+    if not by_lang.cn or not (by_lang.jp or by_lang.en) then return nil end
+    return by_lang
+end
+
+local function single_language_style_entries()
+    local by_lang = single_language_styles()
+    if not by_lang or single_style.released then return {} end
+    local info = ass_style_info()
+    local cn = by_lang.cn
+    local bottom = by_lang.jp or by_lang.en
+    local scale = o.dual_layout_scale
+    if type(scale) ~= 'number' then scale = 0.8 end
+    scale = clamp(scale, SCALE_MIN, SCALE_MAX)
+    local jp_native = by_lang.jp and math.min(by_lang.jp.fontsize, cn.fontsize * scale) or nil
+    local jp_ratio = single_style.jp_size_ratio or 0.85
+    local sizes = {jp = jp_native and math.max(1, math.floor(jp_native * jp_ratio + 0.5)) or nil}
+    -- 主对白描边按默认预设上限 3（特粗）封顶，行盒 2×描边高度随之自适应；
+    -- 原本小于上限的样式保持原样，不反向加粗（0/1 的细描边不被改厚）。
+    local function single_outline(style)
+        local original = style and style.outline
+        if type(original) ~= 'number' then original = 2 end
+        local cap = single_style.outline_cap or 3
+        if original > cap then return cap, true end
+        return original, false
+    end
+    -- 自适应行距：下排行盒（字号 + 2×实际描边）+ 呼吸间距（≥2 单位，
+    -- 或字号的 4% 向下取整），随字号 / 描边 / 日文限缩自动伸缩。
+    local function single_stack_step(size, outline)
+        local gap_ratio = single_style.line_gap_ratio or 0.04
+        local min_gap = single_style.min_line_gap or 2
+        return size + 2 * (outline or 0)
+            + math.max(min_gap, math.floor(size * gap_ratio))
+    end
+    local margins = {}
+    local entries = {}
+    -- v1.0.21：用户可在菜单选择「双语行距预设」。native（默认）保留字幕组
+    -- 原生紧贴几何；legacy 则显式叠层（此前的上下间距），选择后随 preset.json
+    -- 持久化，后续自动套用同样生效。
+    local legacy_spacing = preset and preset.single_spacing == 'legacy'
+    if runtime.single_layered_native and not legacy_spacing then
+        local styled = {cn}
+        if by_lang.jp then styled[#styled + 1] = by_lang.jp end
+        if by_lang.en then styled[#styled + 1] = by_lang.en end
+        for _, style in ipairs(styled) do
+            local outline, capped = single_outline(style)
+            if capped then
+                entries[#entries + 1] = string.format('%s.Outline=%g', style.name, outline)
+            end
+        end
+        return entries
+    end
+    -- 日文事件在前时 libass 会把后到的中文自动顶到日文上方：保留字幕组原生
+    -- MarginV 即可得到紧贴行距，再写更大的 MarginV 反而把两行拉宽。
+    local natural_order = runtime.single_natural_order and by_lang.jp
+        and not by_lang.en and not legacy_spacing
+    if not natural_order then
+        local bottom_margin = bottom.margin_v or 0
+        local cursor_margin = bottom_margin
+        local previous_size = sizes[bottom == by_lang.jp and 'jp' or 'en'] or bottom.fontsize
+        local previous_outline = (single_outline(bottom))
+        margins[bottom] = bottom_margin
+        if by_lang.jp and by_lang.en then
+            cursor_margin = math.max(by_lang.en.margin_v or 0,
+                math.ceil(bottom_margin + single_stack_step(previous_size, previous_outline)))
+            margins[by_lang.en] = cursor_margin
+            previous_size = by_lang.en.fontsize
+            previous_outline = (single_outline(by_lang.en))
+        end
+        cursor_margin = math.max(cn.margin_v or 0,
+            math.ceil(cursor_margin + single_stack_step(previous_size, previous_outline)))
+        -- 极端样式 / 多行盒高放不下时，不把中文 MarginV 写成超过 PlayResY 的值。
+        if info and info.playres_y then
+            local cn_outline = (single_outline(cn))
+            local required_from_bottom = cursor_margin
+                + single_stack_step(cn.fontsize, cn_outline)
+            if required_from_bottom > info.playres_y then return {} end
+        end
+        margins[cn] = cursor_margin
+        for style, margin_v in pairs(margins) do
+            entries[#entries + 1] = string.format('%s.MarginV=%d', style.name, math.ceil(margin_v))
+        end
+    end
+    local styled = {cn}
+    if by_lang.jp then styled[#styled + 1] = by_lang.jp end
+    if by_lang.en then styled[#styled + 1] = by_lang.en end
+    for _, style in ipairs(styled) do
+        local outline, capped = single_outline(style)
+        if capped then
+            entries[#entries + 1] = string.format('%s.Outline=%g', style.name, outline)
+        end
+    end
+    if sizes.jp and math.abs(sizes.jp - by_lang.jp.fontsize) >= 0.005 then
+        entries[#entries + 1] = string.format('%s.Fontsize=%g', by_lang.jp.name, sizes.jp)
+    end
+    return entries
 end
 
 -- v1.0.12：切换内封轨会换掉 sub-ass-extradata（ASS 头），而写进
@@ -906,12 +1346,15 @@ end
 
 -- 字号通道（v1.0.9）：把缩放 / 字号折进 ASS Fontsize。
 local function ass_channel_active()
-    return runtime.ass_fontsize and internal_ass_active()
+    -- 双语必须保留每条轨/每条 Style 自己的字号，共享 Fontsize 会把它们抹平。
+    return runtime.ass_fontsize and internal_ass_active() and not bilingual_preserve
 end
 
 -- 位移通道（v1.0.11）：把垂直位移折进 ASS PlayResY。
 -- 必须能读到 PlayResY 才开，否则写不出覆盖项却会误补偿 Fontsize。
 local function ass_pos_shift_active()
+    -- PlayResY 也是解码器级共享：双语文件不能让两种语言一起上下平移。
+    if bilingual_preserve then return false end
     if not (runtime.ass_pos_shift and internal_ass_active()) then return false end
     local info = ass_style_info()
     return info ~= nil and info.playres_y ~= nil
@@ -1039,6 +1482,8 @@ end
 
 -- 写共享样式通道（font/size/bold + 列表）。target_style 为生效的那套样式
 local function apply_style_channel(target_style)
+    local previous_single_keys = single_style.managed_keys
+    single_style.managed_keys = {}
     if target_style.font or baseline.font then
         mp.set_property_native('sub-font', target_style.font or baseline.font)
     end
@@ -1090,9 +1535,49 @@ local function apply_style_channel(target_style)
     -- 一写一清都由上面的 MANAGED_OVERRIDE_KEYS 统一托管。
     local playres_override = ass_playres_y_override()
     if playres_override then want[#want + 1] = playres_override end
+    -- v1.0.18：单轨双语只改 CN/EN/JP 主对白 Style，不使用全局 Fontsize。
+    -- 先按上一轮的完整键名剔除旧定向项，切轨后即使新头没有同名 Style 也能清掉。
+    local single_entries = single_language_style_entries()
+    for _, entry in ipairs(single_entries) do
+        want[#want + 1] = entry
+        local key = entry:match('^%s*([^=]+)%s*=')
+        if key then single_style.managed_keys[key] = true end
+    end
+    local single_styles = single_language_styles()
     if runtime.override_all then
         if target_style.font then
-            want[#want + 1] = 'FontName=' .. target_style.font
+            -- 字体覆盖统一走 push：竖排(@)样式逐 Style 写回 @ 前缀，避免横竖排混写。
+            local written_keys = {}
+            local function push_font_entry(entry)
+                local key = entry:match('^%s*([^=]+)%s*=')
+                if key and not written_keys[key] then
+                    written_keys[key] = true
+                    want[#want + 1] = entry
+                    single_style.managed_keys[key] = true
+                end
+            end
+            if single_styles then
+                -- 单轨/双轨双语：中文 Style 定向覆盖；中文本身是竖排时保留 @。
+                local cn_font = target_style.font
+                if (single_styles.cn.fontname or ''):sub(1, 1) == '@' then
+                    cn_font = '@' .. cn_font
+                end
+                push_font_entry(string.format('%s.FontName=%s',
+                    single_styles.cn.name, cn_font))
+            else
+                push_font_entry('FontName=' .. target_style.font)
+            end
+            -- v1.0.18：Aegisub 的 @ 前缀字体 = 竖排（字形旋转 90°）。全局
+            -- FontName 会把它们压成横排，故对每个 @ 样式定向写回带 @ 的字体。
+            local font_info = ass_style_info()
+            if font_info then
+                for _, st in ipairs(font_info.styles) do
+                    if (st.fontname or ''):sub(1, 1) == '@' then
+                        push_font_entry(string.format('%s.FontName=@%s',
+                            st.name, target_style.font))
+                    end
+                end
+            end
         end
         local primary = hex_to_ass_color(target_style.color)
         if primary then want[#want + 1] = 'PrimaryColour=' .. primary end
@@ -1103,12 +1588,35 @@ local function apply_style_channel(target_style)
         -- Outline 仍是脚本像素单位，只在 force + sub-outline-size 通道作用于普通对白。
     end
 
-    local cur_list = mp.get_property_native('sub-ass-style-overrides') or {}
+    local cur_list = runtime.style_list_current() or {}
+    local function font_override_signature(list)
+        local parts = {}
+        for _, entry in ipairs(list or {}) do
+            if entry:match('^%s*[^=]*FontName%s*=') then
+                parts[#parts + 1] = entry:gsub('%s+', ' ')
+            end
+        end
+        table.sort(parts)
+        return table.concat(parts, '|')
+    end
+    local old_font_signature = font_override_signature(cur_list)
     local merged = strip_managed(cur_list)
+    for key in pairs(previous_single_keys) do
+        local old_pattern = '^%s*' .. key:gsub('[%-%+%.%{%}%[%]%(%)%^%$%%]', '%%%0') .. '%s*='
+        for index = #merged, 1, -1 do
+            if merged[index]:match(old_pattern) then table.remove(merged, index) end
+        end
+    end
     for _, v in ipairs(want) do merged[#merged + 1] = v end
     if not same_list(cur_list, merged) then
-        mp.set_property_native('sub-ass-style-overrides', merged)
+        if runtime.style_list_eager then
+            -- v1.0.23：套用类（预设/字体/颜色等）写入立即生效并回退找回当前句
+            runtime.style_list_eager_write(merged)
+        else
+            runtime.style_list_write(merged)
+        end
     end
+    return old_font_signature ~= font_override_signature(merged)
 end
 
 -- 运行时推动重建：把目标轨 override 的最终值推迟一个 tick 设置。
@@ -1133,6 +1641,40 @@ local function schedule_override(prop, final_value)
     end)
 end
 
+-- v1.0.18：字体不再切 force 后，scale/yes 基线（渲染**真实 ASS 轨**）下的
+-- 字体改动需要补一次轻量重建——configure_ass 的选择性覆盖在 scale/yes 下
+-- 不含 FONT_NAME 位，样式表 FontName 也只在解码器 init 时写入
+-- （sd_ass.c: mp_ass_add_default_styles → ass_process_force_style），故
+-- 「顶部/定位字幕一并改样式」的 FontName 必须经历一次 UPDATE_SUB_HARD 重建
+-- 才生效。override 取值变化本身就会触发该重建：先写一个不同于基线、
+-- 也**不是 force** 的中间模式，下一 tick 写回基线，最后一次重建必读到新字体。
+-- 全程不经过 force ⇒ sub-font-size 通道不参与，多 Style 字号层级不受影响；
+-- 两跳只碰目标轨自己的 override 属性，另一轨不动。
+-- 回写前校验当前值仍是中间值：期间若插入了其它样式动作（如显式字号切到
+-- force），绝不覆盖它们的最终值。
+-- strip 基线不走这里：shadow_track 的默认样式随 configure_ass 重烘（真机实测
+-- show-text 微扰即可让 sub-font 生效）；force 基线的选择性覆盖本就含 FONT_NAME
+-- 位，同样微扰即可——两条路保持「稳态零重建」。
+local function schedule_font_rebuild(prop, baseline_value)
+    local delay = o.rebuild_delay or 0.12
+    local intermediate = baseline_value == 'yes' and 'scale' or 'yes'
+    -- mpv 的 Lua 定时器在对象被 GC 后会停摆，必须保留返回值引用
+    -- （真机实测：0.24s 的回写定时器不持引用时从未触发）。
+    -- 定时器挂进既有 runtime 表，不再新增主 chunk 局部量（LuaJIT 200 上限）。
+    runtime.font_rebuild_timers = runtime.font_rebuild_timers or {}
+    local timers = runtime.font_rebuild_timers
+    timers[#timers + 1] = mp.add_timeout(delay, function()
+        mp.set_property_native(prop, intermediate)
+    end)
+    timers[#timers + 1] = mp.add_timeout(delay * 2, function()
+        -- ⚠ 不能用 get_property_native：mpv 对 yes 返回布尔 true，与 'yes'
+        -- 比较恒假，会导致两跳重建停在中间模式 yes 回不来。
+        if mp.get_property(prop) == intermediate then
+            mp.set_property_native(prop, baseline_value)
+        end
+    end)
+end
+
 --------------------------------------------------------------------
 -- CN+JP 双语自动布局（per-file 覆盖层，不落状态、不跨文件泄漏）
 -- 语言识别双路：内封轨读 track-list.lang；外挂轨 mpv 不给 lang(恒 nil)，
@@ -1153,12 +1695,30 @@ end
 local function lang_code_class(code)
     code = tostring(code or ''):lower():gsub('[%s_%-]', '')
     if code == '' then return nil end
-    if code == 'chi' or code == 'zho' or code == 'zh' or code == 'cmn'
-        or code == 'chs' or code == 'sc' or code == 'gb' or code == 'cn'
-        or code == 'zhcn' or code == 'zhhans' then
+    if code:find('english', 1, true) or code:find('eng', 1, true)
+        or code:find('英文', 1, true) or code:find('英语', 1, true)
+        or code == 'en' then
+        return 'en'
+    end
+    -- v1.0.16：内封轨 title 常直接写「简体中文 / 日本語」，以前只认 ISO 码，
+    -- 于是双语被当成「未知语言」而完全不布局。
+    if code:find('japanese', 1, true) or code:find('jpn', 1, true)
+        or code:find('日本語', 1, true) or code:find('日文', 1, true)
+        or code:find('日语', 1, true) or code:find('日本', 1, true)
+        or code == 'ja' or code == 'jp' then
+        return 'jp'
+    end
+    if code:find('chinese', 1, true) or code:find('mandarin', 1, true)
+        or code:find('cantonese', 1, true) or code:find('chi', 1, true)
+        or code:find('zho', 1, true) or code:find('中文', 1, true)
+        or code:find('汉语', 1, true) or code:find('漢語', 1, true)
+        or code:find('简体', 1, true) or code:find('簡體', 1, true)
+        or code:find('繁体', 1, true) or code:find('繁體', 1, true)
+        or code:find('国语', 1, true) or code:find('國語', 1, true)
+        or code == 'zh' or code == 'cmn' or code == 'chs' or code == 'sc'
+        or code == 'gb' or code == 'cn' or code == 'zhcn' or code == 'zhhans' then
         return 'cn'
     end
-    if code == 'jpn' or code == 'ja' or code == 'jp' then return 'jp' end
     return nil
 end
 
@@ -1188,15 +1748,21 @@ local function compute_layout()
     if sid < 0 or ssid < 0 then return nil end
     local mc = track_lang_class(sub_track_by_id(sid))
     local sc = track_lang_class(sub_track_by_id(ssid))
-    local jp_key
-    if mc == 'cn' and sc == 'jp' then jp_key = 'sec'
-    elseif mc == 'jp' and sc == 'cn' then jp_key = 'main'
+    local lower_key, lower_lang
+    if mc == 'cn' and (sc == 'jp' or sc == 'en') then
+        lower_key, lower_lang = 'sec', sc
+    elseif (mc == 'jp' or mc == 'en') and sc == 'cn' then
+        lower_key, lower_lang = 'main', mc
     else return nil end
-    local cn_key = (jp_key == 'sec') and 'main' or 'sec'
-    local jp_pos = PUSH_MAX                                          -- 日文轨置底
-    local cn_pos = clamp(jp_pos - o.pos_min_gap, POS_MIN, PUSH_MAX)  -- 中文轨其上，保持避让间距
+    local cn_key = (lower_key == 'sec') and 'main' or 'sec'
+    -- 双语下共享 ASS 通道会把两轨字号/位置重新绑在一起，必须让位给原生分轨通道。
+    bilingual_preserve = true
+    local lower_pos = PUSH_MAX                                       -- 英文/日文轨置底
+    local cn_pos = clamp(lower_pos - o.pos_min_gap, POS_MIN, PUSH_MAX) -- 中文轨其上
     local lay = {}
-    lay[jp_key] = {pos = jp_pos, scale = clamp(o.dual_layout_scale, SCALE_MIN, SCALE_MAX)}
+    local lower_scale = lower_lang == 'jp'
+        and clamp(o.dual_layout_scale, SCALE_MIN, SCALE_MAX) or nil
+    lay[lower_key] = {pos = lower_pos, scale = lower_scale}
     lay[cn_key] = {pos = cn_pos, scale = nil}   -- nil = 不动中文轨缩放
     return lay
 end
@@ -1246,8 +1812,16 @@ local function apply_all(dance, rebuild)
     -- 共享属性：把字幕盒居中在黑条内（上下对称，故一条 margin 同时服务两轨）
     if barfit_active() then write_prop('sub-margin-y', barfit.margin_y) end
 
-    -- 共享样式通道 = 目标轨的样式
-    apply_style_channel(cur())
+    -- 共享样式通道 = 目标轨的样式。v1.0.18 起字体不再切 force，这里记录
+    -- sub-font 是否真的变了：变了且 override 无需切换时，要走两跳重建
+    -- （schedule_font_rebuild），仅靠 OSD 微扰字体不生效（见该函数注释）。
+    local font_before = mp.get_property('sub-font')
+    local font_override_changed = apply_style_channel(cur())
+    -- v1.0.18：生产 mpv.conf 的 sub-font 本身就是 Noto Sans CJK SC，选同一字体时
+    -- sub-font 属性不变，但样式表 FontName= 覆盖仍新增/变更；只比较 sub-font 会
+    -- 漏掉两跳重建，表现为「选字体后对白字体没变化」。
+    local font_changed = mp.get_property('sub-font') ~= font_before
+        or font_override_changed == true
 
     local t_final = wants_force(cur()) and 'force' or baseline_override()
     local o_final = wants_force(other()) and 'force'
@@ -1261,25 +1835,31 @@ local function apply_all(dance, rebuild)
     end
 
     if rebuild then
-        -- 目标轨：只有 override 模式**需要切换**时才重建（进入/退出 force）。
-        -- 已经是目标模式时完全不碰解码器，仅用 OSD 微扰让 configure_ass
-        -- 重跑——这样字体/字号/描边改动 0.2s 内生效且字幕流不中断。
-        local t_now = mp.get_property_native(override_prop())
+        -- 目标轨：override 模式需要切换（进入/退出 force）→ 延迟设一次，
+        -- 这次取值变化触发的重建会读到新样式属性。已是目标模式时：
+        -- scale/yes 基线 + 开启全样式覆盖 ⇒ 样式表 FontName 只在重建时生效，
+        -- 用两跳重建补一次（schedule_font_rebuild，不经 force）；
+        -- strip/force 基线与其余字号/描边/颜色改动仅用 OSD 微扰让
+        -- configure_ass 重跑，0.2s 内生效且字幕流不中断（稳态零重建）。
+        local t_now = mp.get_property(override_prop())
         if t_now ~= t_final then
             schedule_override(override_prop(), t_final)
+        elseif font_changed and runtime.override_all
+            and (t_now == 'scale' or t_now == 'yes') then
+            schedule_font_rebuild(override_prop(), t_now)
         else
             nudge_reconfigure()
         end
         -- 另一轨：只在真正需要变化时才动
         local o_prop = other_override_prop()
-        local o_now = mp.get_property_native(o_prop)
+        local o_now = mp.get_property(o_prop)
         if o_now ~= o_final then
             schedule_override(o_prop, o_final)
         end
     else
         mp.set_property_native(override_prop(), t_final)
         local o_prop = other_override_prop()
-        local o_now = mp.get_property_native(o_prop)
+        local o_now = mp.get_property(o_prop)
         if o_now ~= o_final then
             schedule_override(o_prop, o_final)
         end
@@ -1426,12 +2006,8 @@ refresh_barfit = function()
     barfit = fit
     apply_all(false)
     nudge_reconfigure()   -- sub-margin-y / sub-scale 无 UPDATE flag，需重跑 configure_ass
-    -- OSD 微扰会清掉左上角检测报告，补回来（沿用 flash_tl 已设好的 left/top 对齐）
-    -- v1.0.11：show_report=no 时别补，否则关掉的报告会被这条路径偷偷放回来。
-    -- v1.0.14：补回与否同样受「保持原样是否静音」约束（runtime.last_report_show）。
-    if runtime.last_report_show and last_report_text then
-        mp.commandv('show-text', last_report_text, o.report_ms or 6000)
-    end
+    -- v1.0.17：左上角报告已改走脚本私有 osd-overlay，空白微扰（show-text ' '）
+    -- 清不到它，无需再像 show-text 时代那样补发报告。
     return fit
 end
 
@@ -1479,6 +2055,7 @@ end
 
 local function set_pos(v, quiet)
     layout = nil   -- 用户手动设位置 ⇒ 关闭本次文件的 CN+JP 自动布局
+    single_style.released = true
     disable_barfit()  -- 用户手动调位置即让位，黑边贴合不再回写
     cur().pos = clamp(v, POS_MIN, POS_MAX)
     cur().pos_owned = true                       -- 用户显式设定 ⇒ 取得归属权
@@ -1516,6 +2093,7 @@ end
 
 local function set_scale(v, quiet)
     layout = nil   -- 用户手动设缩放 ⇒ 关闭本次文件的 CN+JP 自动布局
+    single_style.released = true
     disable_barfit()  -- 用户手动调缩放即让位，黑边贴合不再回写
     cur().scale = clamp(v, SCALE_MIN, SCALE_MAX)
     -- v1.0.9：内封定位 ASS 的缩放靠 sub-ass-style-overrides/Fontsize 与
@@ -1543,7 +2121,7 @@ end
 local function set_font(v, quiet)
     cur().font = v
     cur().auto = false
-    apply_all(true, true)
+    runtime.style_list_apply_eager(apply_all, true, true)
     save_state()
     if not quiet then
         local text = track_name() .. (v and ('字体：' .. v) or '字体：恢复字幕原样')
@@ -1557,7 +2135,7 @@ end
 local function set_size(v, quiet)
     cur().size = v
     cur().auto = false
-    apply_all(true, true)
+    runtime.style_list_apply_eager(apply_all, true, true)
     save_state()
     if not quiet then
         if v then
@@ -1577,7 +2155,7 @@ end
 local function set_bold(v, quiet)
     cur().bold = v
     cur().auto = false
-    apply_all(true)
+    runtime.style_list_apply_eager(apply_all, true)
     save_state()
     if not quiet then
         local what
@@ -1591,7 +2169,7 @@ end
 local function set_color(c, quiet)
     cur().color = c
     cur().auto = false
-    apply_all(true, true)
+    runtime.style_list_apply_eager(apply_all, true, true)
     save_state()
     if not quiet then
         local label = c
@@ -1608,7 +2186,7 @@ end
 local function set_outline(v, quiet)
     cur().outline = v
     cur().auto = false
-    apply_all(true, true)
+    runtime.style_list_apply_eager(apply_all, true, true)
     save_state()
     if not quiet then
         local label
@@ -1626,7 +2204,7 @@ end
 local function set_outline_color(c, quiet)
     cur().outline_color = c
     cur().auto = false
-    apply_all(true, true)
+    runtime.style_list_apply_eager(apply_all, true, true)
     save_state()
     if not quiet then
         local label = c
@@ -1713,6 +2291,7 @@ end
 
 local function reset_style()
     layout = nil
+    single_style.released = true
     disable_barfit()   -- 恢复默认也要还原 sub-margin-y，别把黑边贴合带到下一个文件
     state.main = new_track(o.pos_default)
     state.sec = new_track(o.sec_pos_default)
@@ -1722,11 +2301,12 @@ local function reset_style()
     state.target = 'main'
     apply_all(true, true)
     save_state()
-    -- 恢复默认后重新检测一次（字幕可能在首次检测之后才加载出来 / 才出对白）
-    inspect_done = false
-    inspect_attempts = 0
-    inspect_total = 0        -- 用户显式动作：重置总额度，避免被硬上限拦住
-    mp.add_timeout(o.inspect_delay or 1.2, function() run_inspect() end)
+    -- v1.0.18：用户点「恢复默认」= 当前文件样式全原样；不再在 inspect_delay 后
+    -- 自动重检并套回黑白预设。作废旧检测链并标记本文件保持原样；
+    -- 换文件（file-loaded）或手动「重新检测字幕样式」时恢复自动检测。
+    inspect_gen = inspect_gen + 1
+    inspect_done = true
+    runtime.reset_original = true
     flash('已恢复默认（主/次位置已避让 · 缩放 ×1.00 · 样式全原样）')
 end
 
@@ -2080,10 +2660,11 @@ local function preset_from_options()
         font = (o.preset_font ~= '' and o.preset_font) or nil,
         size = (o.preset_size > 0 and o.preset_size) or nil,
         bold = (o.preset_bold == 'on' and true) or (o.preset_bold == 'off' and false) or nil,
+        single_spacing = 'native',
     }
 end
 
-local preset = preset_from_options()
+preset = preset_from_options()
 local preset_factory = preset_from_options()
 
 -- 前向声明：全轨枚举 / 标准黑白判定的实现放在后面的「样式检测」区，
@@ -2102,6 +2683,8 @@ local function needs_preset(info)
     if not preset.only_colored then return true end
     if info.colored then return true end
     if runtime.include_gray and is_gray_hex(info.color) then return true end
+    -- v1.0.18：白字 + 非近黑描边（如深灰紫 #4A4243）不算标准黑白；内外挂都转黑白。
+    if is_white_with_nonblack_outline(info) then return true end
     if o.preset_all_internal and current_internal_id()
         and not is_standard_black_white(info) then
         return true
@@ -2127,6 +2710,9 @@ local function load_preset()
     if type(data.font) == 'string' and data.font ~= '' then preset.font = data.font end
     if type(data.size) == 'number' and data.size > 0 then preset.size = data.size end
     if type(data.bold) == 'boolean' then preset.bold = data.bold end
+    if data.single_spacing == 'legacy' or data.single_spacing == 'native' then
+        preset.single_spacing = data.single_spacing
+    end
 end
 
 local function save_preset()
@@ -2221,9 +2807,10 @@ local function sample_rendered_colors()
     local arr = {}
     for k, v in pairs(counts) do arr[#arr + 1] = {k = '#' .. k, v = v} end
     table.sort(arr, function(p, q) return p.v > q.v end)
-    -- 主色 = 出现最多的「亮色」；描边色 = 出现最多的「暗色」；
-    -- accent = 出现最多的「高饱和」色（彩字或彩色描边都归它——白字+紫描边时主色是白、
-    -- 而描边亮度落在 60~100 的缝档里两头不沾，只能靠 accent 抓到）
+    -- 主色 = 出现最多的「亮色」；描边色 = 出现最多的「暗色」（亮度 < 100，与主色
+    -- 阈值无缝衔接——v1.0.18 修：旧阈值 < 60 与主色 ≥ 100 之间存在 60~100 缝档，
+    -- 白字 + 深灰紫描边 #4A4243（亮度 69）描边完全采不到，被误判成标准白字黑边）；
+    -- accent = 出现最多的「高饱和」色（彩字或彩色描边都归它）
     local color, outline, accent, outline_from_accent
     for _, it in ipairs(arr) do
         local rr, gg, bb = it.k:match('^#(%x%x)(%x%x)(%x%x)$')
@@ -2231,7 +2818,7 @@ local function sample_rendered_colors()
             local r2, g2, b2 = tonumber(rr, 16), tonumber(gg, 16), tonumber(bb, 16)
             local lum = (r2 + g2 + b2) / 3
             if not color and lum >= 100 then color = it.k end
-            if not outline and lum < 60 then outline = it.k end
+            if not outline and lum < 100 then outline = it.k end
             if not accent and (math.max(r2, g2, b2) - math.min(r2, g2, b2)) >= o.colored_threshold then
                 accent = it
             end
@@ -2254,6 +2841,7 @@ local function sample_rendered_colors()
         or (accent ~= nil and accent.k ~= color
             and accent_frac >= (o.colored_outline_min or 0.005))
     return {color = color, outline_color = outline, accent = accent and accent.k,
+            outline_from_accent = outline_from_accent,
             total = total, colored = colored}
 end
 
@@ -2292,17 +2880,41 @@ current_internal_id = function()
 end
 
 -- 「已经是标准白字黑边」是唯一保留原样的内封例外：
---   非彩色 + 主色接近纯白（各通道 ≥235）。灰色 #8B8B8B、浅灰 #EAEAEA、
---   任意带色调的内封字幕都不属于此例外。
---   ⚠ 不查描边色：像素采样把「少量高饱和抗锯齿 fringe」也会记成 accent 并派生
---     成 outline_color（如白字 + 0.33% 粉边），拿它判「非黑描边」会把标准白字
---     误转成预设；彩色判据（info.colored）已经负责识别真彩描边，这里不重复判断。
+--   非彩色 + 主色接近纯白（各通道 ≥235）+ 描边接近纯黑（平均通道 ≤48）。
+--   灰色 #8B8B8B、浅灰 #EAEAEA、白字 + 深灰紫描边 #4A4243（Fool Night 对白）
+--   都不属于此例外。描边未采到（nil）时只按主色判定，避免误伤无描边白字。
+--   彩色描边（如紫 #481081）已由 info.colored 拦下。
 is_standard_black_white = function(info)
     if not info or info.colored then return false end
     local rr, gg, bb = tostring(info.color or ''):match('^#(%x%x)(%x%x)(%x%x)$')
     if not rr then return false end
     local r2, g2, b2 = tonumber(rr, 16), tonumber(gg, 16), tonumber(bb, 16)
-    return math.min(r2, g2, b2) >= 235
+    if math.min(r2, g2, b2) < 235 then return false end
+    -- 由 accent 派生的 outline 只是零星抗锯齿 fringe（如白字 + 0.33% 粉边），
+    -- 不是真实描边，不能拿来判「近黑描边」（T46b fringe 守卫）。
+    if info.outline_color ~= nil and not info.outline_from_accent then
+        local orr, ogg, obb = tostring(info.outline_color):match('^#(%x%x)(%x%x)(%x%x)$')
+        if not orr then return false end
+        local or2, og2, ob2 = tonumber(orr, 16), tonumber(ogg, 16), tonumber(obb, 16)
+        if (or2 + og2 + ob2) / 3 > 48 then return false end
+    end
+    return true
+end
+
+-- v1.0.18：白字 + 非近黑描边 = 非标准黑白。内封（像素采样/解析）与外挂 ASS 都适用；
+-- 只认「主色近纯白」这一窄条件，不扩大原有彩色 / 灰色判据（非白非彩的深色主色
+-- 仍按旧规则保持原样，见 T28）。描边缺失时不触发。
+is_white_with_nonblack_outline = function(info)
+    if not info or info.colored then return false end
+    local rr, gg, bb = tostring(info.color or ''):match('^#(%x%x)(%x%x)(%x%x)$')
+    if not rr then return false end
+    local r2, g2, b2 = tonumber(rr, 16), tonumber(gg, 16), tonumber(bb, 16)
+    if math.min(r2, g2, b2) < 235 then return false end
+    if info.outline_from_accent then return false end
+    local orr, ogg, obb = tostring(info.outline_color or ''):match('^#(%x%x)(%x%x)(%x%x)$')
+    if not orr then return false end
+    local or2, og2, ob2 = tonumber(orr, 16), tonumber(ogg, 16), tonumber(obb, 16)
+    return (or2 + og2 + ob2) / 3 > 48
 end
 
 -- 综合检测：优先解析外挂文件（精确），否则像素采样（内封可用）
@@ -2324,11 +2936,20 @@ local function inspect_style()
         -- 内封字幕：像素采样（要求字幕正在显示、且未处于我们的 force 配色）
         local txt = mp.get_property('sub-text') or ''
         if txt ~= '' and not wants_force(cur()) then
+            -- v1.0.17：淡入/淡出中的事件不采样，本轮按「字幕未就绪」处理，
+            -- 由 run_inspect 排重试等下一轮；连跳上限内不消耗重试额度。
+            local ass = mp.get_property('sub-text-ass') or ''
+            if fad_skip_count < INSPECT_FAD_SKIP_MAX
+                and (ass:find('\\fad(', 1, true) or ass:find('\\fade(', 1, true)) then
+                fad_skip_count = fad_skip_count + 1
+                return {source = 'pixels', transition = true}
+            end
             local s = sample_rendered_colors()
             if s then
                 info.source = 'pixels'
                 info.color = s.color
                 info.outline_color = s.outline_color
+                info.outline_from_accent = s.outline_from_accent
                 info.accent = s.accent
                 info.embedded_fonts = {}
                 info.colored = s.colored
@@ -2347,24 +2968,40 @@ end
 
 -- 左上角消息（临时把 OSD 对齐设为 left/top，显示后还原）
 -- v1.0.11：show_report=no（conf）或菜单关掉后这里是**唯一出口**直接返回，
--- 既不 show-text 也不碰 osd-align-*。检测/预设逻辑在外层照常跑完。
+-- 既不显示也不碰任何 OSD 属性。检测/预设逻辑在外层照常跑完。
+-- v1.0.17：旧实现临时把全局 osd-align-x/y 改成 left/top 再 show-text —— 报告与
+--   其它脚本 / 本脚本底部提示共用同一个 show-text 消息栈（互相顶掉；对齐被
+--   劫持窗口内其它消息也会被画到左上角，堆叠在一起），还会被黑边贴合的空白
+--   微扰（show-text ' '）清掉、需要「补报告」补救。改用脚本私有的 ass-events
+--   overlay：\an7 锚定左上角、自持显示计时，与 show-text 流量完全隔离，
+--   互不堆叠、互不清除。
+local report_overlay = nil
+local report_overlay_timer = nil
 local function flash_tl(text, ms)
     if not runtime.show_report then return end
     runtime.report_shown = (runtime.report_shown or 0) + 1
     if publish_api_state then pcall(publish_api_state) end
     ms = ms or 6000
-    local ax = mp.get_property('osd-align-x')
-    local ay = mp.get_property('osd-align-y')
-    local moved = false
-    if ax ~= 'left' then mp.set_property('osd-align-x', 'left'); moved = true end
-    if ay ~= 'top' then mp.set_property('osd-align-y', 'top'); moved = true end
-    mp.commandv('show-text', text, ms)
-    if moved then
-        mp.add_timeout(ms / 1000 + 0.2, function()
-            mp.set_property('osd-align-x', ax or 'center')
-            mp.set_property('osd-align-y', ay or 'bottom')
-        end)
-    end
+    if not report_overlay then report_overlay = mp.create_osd_overlay('ass-events') end
+    -- overlay 的 res_* 取实时 OSD 像素（\pos 1 单位 = 1 物理像素）；
+    -- mpv 的 OSD 字号 / 边距按 720p 基线随窗口高度缩放（osd-scale-by-height）。
+    local w = mp.get_property_number('osd-width') or 0
+    local h = mp.get_property_number('osd-height') or 0
+    report_overlay.res_x = w > 0 and w or 1920
+    report_overlay.res_y = h > 0 and h or 1080
+    local shrink = report_overlay.res_y / 720
+    local scale = mp.get_property_number('osd-scale') or 1
+    local mx = (mp.get_property_number('osd-margin-x') or 25) * scale * shrink
+    local my = (mp.get_property_number('osd-margin-y') or 22) * scale * shrink
+    local fs = (mp.get_property_number('osd-font-size') or 55) * scale * shrink
+    report_overlay.data = string.format('{\\an7\\pos(%d,%d)\\fs%.1f}%s',
+        mx, my, fs, (text:gsub('\n', '\\N')))
+    report_overlay:update()
+    if report_overlay_timer then report_overlay_timer:kill() end
+    report_overlay_timer = mp.add_timeout(ms / 1000, function()
+        if report_overlay then report_overlay:remove() end
+        report_overlay_timer = nil
+    end)
 end
 
 -- is_auto=true：由「彩色检测」自动套用（标记 auto；切到非彩色文件时会被清除）；
@@ -2373,12 +3010,19 @@ local function apply_preset(quiet, is_auto)
     local t = cur()
     t.color = preset.color
     t.outline_color = preset.outline_color
-    t.outline = preset.outline
+    -- v1.0.18：自动套用只改配色（走样式表 PrimaryColour/OutlineColour，不改字号
+    -- 层级）；描边粗细会触发 force（needs_force），force 用 sub-font-size 统一
+    -- 渲染对白，会把多 Style 字号层级压平。仅手动「套用预设样式」写入粗细。
+    if not (is_auto == true) then
+        t.outline = preset.outline
+    end
     if preset.font then t.font = preset.font end
     if preset.size then t.size = preset.size end
     if preset.bold ~= nil then t.bold = preset.bold end
     t.auto = is_auto == true
-    apply_all(true, true)
+    -- v1.0.23：预设套用（自动检测 / 手动按键）属「套用类」写入——流上句中
+    -- 立即生效并回退找回当前句，第一句就带上预设样式（v1.0.22 只能挂起到空档）
+    runtime.style_list_apply_eager(apply_all, true, true)
     save_state()
     if not quiet then
         flash(track_name() .. ' 已套用预设样式')
@@ -2439,6 +3083,10 @@ end
 run_inspect = function(gen, allow_retry)
     gen = gen or inspect_gen
     if gen ~= inspect_gen or inspect_done then return end
+    if runtime.reset_original then
+        inspect_done = true
+        return
+    end
     if inspect_total >= INSPECT_TOTAL_CAP then return end
     inspect_total = inspect_total + 1
     local info = inspect_style()
@@ -2457,8 +3105,22 @@ run_inspect = function(gen, allow_retry)
         end
         return
     end
+    if info.transition then
+        -- v1.0.17：淡入/淡出中的事件（见 inspect_style 内注释）本轮不采样：
+        -- 每 1s 重试一次直到事件播完或出现干净对白。不消耗 inspect_attempts
+        -- （额度留给真正「采不到」的场景），inspect_total 硬上限仍然兜底。
+        if allow_retry ~= false and not inspect_scheduled then
+            inspect_scheduled = true
+            mp.add_timeout(o.inspect_retry_delay or 1.0, function()
+                inspect_scheduled = false
+                run_inspect(gen, true)
+            end)
+        end
+        return
+    end
     inspect_done = true
     inspect_attempts = 0
+    fad_skip_count = 0
     -- v1.0.8：按轨记账。切换 sid 后若该内封轨尚未检查过，观察器会重新放行检测。
     local internal_id = current_internal_id()
     if internal_id then inspected_internal[internal_id] = true end
@@ -2475,12 +3137,6 @@ run_inspect = function(gen, allow_retry)
     --   看着像漏检实则只是还没切过去，属于误导信息。
     --   逐轨进度仍保留在 inspected_internal，并由 api_snapshot() 的
     --   internal_tracks 字段结构化输出，外部脚本需要时可读（见 API 文档 §3）。
-    last_report_text = report
-    if report_clear_timer and report_clear_timer.kill then report_clear_timer:kill() end
-    report_clear_timer = mp.add_timeout((o.report_ms or 6000) / 1000, function()
-        last_report_text = nil
-        report_clear_timer = nil
-    end)
     -- v1.0.14：保持原样（未套用预设）时，默认不弹左上角 OSD，避免常用片源
     --   （标准白字黑边）每次切轨都刷「保持原样」干扰观看；conf 用
     --   show_keep_original=yes 可恢复显示。套用了预设（applied）则照常显示。
@@ -2723,6 +3379,23 @@ local function build_items()
     end
 
     items[#items + 1] = section('预设样式（载入时自动套用）')
+    local spacing_legacy = preset.single_spacing == 'legacy'
+    items[#items + 1] = {
+        title = '双语行距预设：原版紧贴',
+        hint = not spacing_legacy and '已选择：保留字幕组原生 MarginV，中/日紧贴'
+            or '选择后此后自动套用原版紧贴行距',
+        icon = not spacing_legacy and 'check_box' or 'check_box_outline_blank',
+        value = 'script-message-to uosc_subtitle_style single-spacing native',
+        active = not spacing_legacy,
+    }
+    items[#items + 1] = {
+        title = '双语行距预设：旧版宽松',
+        hint = spacing_legacy and '已选择：显式叠层 MarginV，此前自动预设的较大上下间距'
+            or '选择后此后自动套用此前的较大上下间距',
+        icon = spacing_legacy and 'check_box' or 'check_box_outline_blank',
+        value = 'script-message-to uosc_subtitle_style single-spacing legacy',
+        active = spacing_legacy,
+    }
     items[#items + 1] = {
         title = '套用预设样式', hint = string.format('%s / 描边 %s / 粗细 %g',
             preset.color, preset.outline_color, preset.outline), icon = 'auto_fix_high',
@@ -3030,7 +3703,7 @@ mp.register_script_message('size-step', function(v)
 end)
 mp.register_script_message('ass-fontsize-toggle', function()
     runtime.ass_fontsize = not runtime.ass_fontsize
-    apply_all(true, true)
+    runtime.style_list_apply_eager(apply_all, true, true)
     flash(runtime.ass_fontsize and '内封定位字幕缩放/字号通道：开（\\pos 字幕可缩放）'
         or '内封定位字幕缩放/字号通道：关（回到原生 sub-scale）')
 end)
@@ -3038,7 +3711,7 @@ end)
 -- MANAGED_OVERRIDE_KEYS 里一并清掉，\pos 字幕回到 ASS 原始定位。
 mp.register_script_message('ass-pos-shift-toggle', function()
     runtime.ass_pos_shift = not runtime.ass_pos_shift
-    apply_all(true, true)
+    runtime.style_list_apply_eager(apply_all, true, true)
     flash(runtime.ass_pos_shift
         and '内封定位字幕可下移：开（1% 微调与黑边贴合同步作用于 \\pos 字幕）'
         or '内封定位字幕可下移：关（\\pos 字幕保持原始定位）')
@@ -3079,6 +3752,16 @@ mp.register_script_message('color', function(...)
     if v == '' or v == 'reset' then set_color(nil) else set_color(v) end
 end)
 mp.register_script_message('preset-apply', function() apply_preset(false, false) end)
+mp.register_script_message('single-spacing', function(mode)
+    mode = tostring(mode or ''):lower()
+    if mode ~= 'legacy' and mode ~= 'native' then mode = 'native' end
+    preset.single_spacing = mode
+    save_preset()
+    runtime.style_list_apply_eager(apply_all, true, true)
+    if refresh_menu then refresh_menu() end
+    flash(mode == 'legacy' and '双语行距预设：旧版宽松（已保存，此后自动套用）'
+        or '双语行距预设：原版紧贴（已保存，此后自动套用）')
+end)
 mp.register_script_message('preset-save', function()
     local t = cur()
     preset.color = t.color or preset.color
@@ -3103,7 +3786,7 @@ end)
 mp.register_script_message('toggle-all', function()
     runtime.override_all = not runtime.override_all
     -- 开关直接决定列表里有没有 PrimaryColour/FontName，必须重新应用一次
-    apply_all(true, true)
+    runtime.style_list_apply_eager(apply_all, true, true)
     flash(runtime.override_all and '顶部/定位字幕一并改样式：开（主/次轨同变）'
         or '顶部/定位字幕一并改样式：关（只改普通对白，保持分轨）')
 end)
@@ -3146,9 +3829,11 @@ mp.register_script_message('preset-reset', function()
     flash('预设已恢复出厂值')
 end)
 mp.register_script_message('inspect', function()
+    runtime.reset_original = false  -- 手动重检是显式动作：解除「恢复默认」的本文件抑制
     inspect_done = false      -- 手动重检：无视「本文件已检测过」守卫
     inspect_attempts = 0
     inspect_total = 0         -- 手动重检：重置总额度，确保不被硬上限拦住
+    fad_skip_count = 0        -- 手动重检：连跳计数一并清零，从干净状态再检
     run_inspect(nil, false)   -- 手动重检不进入重试循环
 end)
 mp.register_script_message('style-preset', set_style_preset)
@@ -3197,7 +3882,16 @@ local function reapply_ass_track(header)
     if header == ass_applied_header then return end
     local switching = ass_applied_header ~= nil
     ass_applied_header = header
-    if not switching then return end
+    if not switching then
+        -- 首个 ASS 头可能在 file-loaded 之后才由首个字幕包填好：此时也要做
+        -- 单轨双语识别并补应用一次，否则布局/字体覆盖要等用户手动操作才写。
+        if not bilingual_preserve and ass_single_bilingual() then
+            bilingual_preserve = true
+        end
+        apply_all(false)
+        nudge_reconfigure()
+        return
+    end
     if not (ass_channel_active() or ass_pos_shift_active()) then return end
     apply_all(false)
     nudge_reconfigure()
@@ -3209,12 +3903,116 @@ mp.observe_property('sub-ass-extradata', 'string',
 -- 多行对白第一次出现时，按新的整块盒高重算一次黑边贴合（0.3s 去抖）。
 local line_refit_timer = nil
 
+-- v1.0.16：Style 名没有语言标记时，用对白内容兜底识别单轨双语。
+-- UTF-8：日文假名 0xE3 0x81/0x82/0x83 开头；汉字 0xE4..0xE9 开头。
+local function bilingual_text_seen(val)
+    if not o.dual_layout or bilingual_preserve or has_secondary_track() then return false end
+    local s = type(val) == 'string' and val or ''
+    local kana = s:find('\227\129') or s:find('\227\130') or s:find('\227\131')
+    local han = s:find('\230') or s:find('\231') or s:find('\232')
+        or s:find('\233') or s:find('\234') or s:find('\235')
+    return kana ~= nil and han ~= nil
+end
+
+local function preserve_bilingual_now()
+    if bilingual_preserve then return end
+    bilingual_preserve = true
+    local cur = runtime.style_list_current() or {}
+    local kept = strip_managed(cur)
+    if not same_list(cur, kept) then
+        runtime.style_list_write(kept)
+    end
+    apply_all(false)
+    nudge_reconfigure()
+end
+
 -- v1.0.12：行数统计的统一入口。真机实测 mpv 对图片型视频 + 内封 ASS 的
 -- sub-text 恒为 nil（不带本脚本也一样），所以 sub-text-ass（含 \N 的 ASS
 -- 事件文本）与次轨文本各挂一路备用观察器：任一可用即可让整块盒高生效。
 -- 只在行数变大时更新，重复触发无害；字号基准始终只取最下面一行。
 local function ass_note_text(val)
     if type(val) ~= 'string' or val == '' then return end
+    if bilingual_text_seen(val) then preserve_bilingual_now() end
+    -- 从 sub-text/ass-full 的原始 Dialogue 行判断中文/日文事件 Layer 是否不同：
+    -- 不同 Layer 时 libass 不做碰撞重排，原生 MarginV 已是字幕组设计好的紧贴
+    -- 排版，不再套用 single_style 的 MarginV / JP 字号覆盖。
+    if not runtime.single_layered_native then
+        local full = mp.get_property('sub-text/ass-full')
+        if type(full) == 'string' and full ~= '' then
+            local cn_layers, jp_layers = {}, {}
+            local function add_layers(set, key, layer_text)
+                set[key] = set[key] or {}
+                set[key][tonumber(layer_text) or 0] = true
+            end
+            for line in full:gmatch('[^\r\n]+') do
+                local layer_text, style_name = line:match(
+                    '^%s*Dialogue:%s*([^,]+),[^,]*,[^,]*,([^,]*),')
+                if layer_text and style_name then
+                    local hint = ass_style_lang_hint(style_name)
+                    if hint == 'cn' then
+                        add_layers(cn_layers, 'cn', layer_text)
+                    elseif hint == 'jp' or hint == 'en' then
+                        add_layers(jp_layers, hint, layer_text)
+                    end
+                end
+            end
+            local layered = false
+            local upper = cn_layers.cn
+            if upper then
+                for _, lower_set in pairs(jp_layers) do
+                    local has_upper = false
+                    for layer_value in pairs(upper) do
+                        if lower_set[layer_value] then has_upper = true; break end
+                    end
+                    if not has_upper and next(lower_set) then layered = true; break end
+                end
+            end
+            if layered then
+                runtime.single_layered_native = true
+                runtime.single_natural_order = false
+                if bilingual_preserve then
+                    apply_all(false)
+                    nudge_reconfigure()
+                else
+                    preserve_bilingual_now()
+                end
+            end
+        end
+    end
+    -- 观察当前对白两行的顺序：首行是日文/英文、末行是中文时，libass 的原生
+    -- 碰撞避让已能把中文放到日文上方并保持紧贴行距（字幕组原始排版），
+    -- 此时 single_style 不再写 MarginV，避免把行距强制拉大。
+    do
+        local plain = val:gsub('{[^}]*}', ''):gsub('\\[Nn]', '\n'):gsub('\\h', ' ')
+        local first_line, last_line, line_count = nil, nil, 0
+        for line in (plain .. '\n'):gmatch('([^\n]*)\n') do
+            if line:find('%S') then
+                line_count = line_count + 1
+                if line_count == 1 then first_line = line end
+                last_line = line
+            end
+        end
+        if line_count >= 2 then
+            local function has_kana(text)
+                return text:find('\227\129') or text:find('\227\130') or text:find('\227\131')
+            end
+            local function has_han(text)
+                return text:find('\230') or text:find('\231') or text:find('\232')
+                    or text:find('\233') or text:find('\234') or text:find('\235')
+            end
+            local natural = has_han(last_line)
+                and (has_kana(first_line) ~= nil or has_han(first_line) == nil)
+            if natural ~= runtime.single_natural_order then
+                runtime.single_natural_order = natural and true or false
+                if natural and not bilingual_preserve then
+                    preserve_bilingual_now()
+                elseif bilingual_preserve then
+                    apply_all(false)
+                    nudge_reconfigure()
+                end
+            end
+        end
+    end
     local lines = ass_line_count(val)
     if lines <= ass_max_lines then return end
     ass_max_lines = lines
@@ -3268,17 +4066,30 @@ mp.observe_property('secondary-sub-text', 'string',
 -- sub-margin-y 不在该重置列表里，必须在这里显式还原，否则黑边贴合会跨文件泄漏。
 mp.register_event('end-file', function()
     in_reset_window = true
+    bilingual_preserve = false
     barfit_gen = barfit_gen + 1
     disable_barfit()
+    -- v1.0.17：左上角报告是自持 overlay（不再随 show-text 时长自然过期），
+    -- 换文件必须显式清掉，否则旧文件的检测结果会挂到新文件画面上。
+    if report_overlay_timer then report_overlay_timer:kill() end
+    report_overlay_timer = nil
+    if report_overlay then report_overlay:remove() end
     -- v1.0.13：sub-ass-style-overrides 是解码器级共享列表，黑边贴合写进来的
     -- PlayResY / Fontsize 是按上一部片子的 ASS 头算出的绝对值。字幕解码器卸载
     -- 后不清除，会一直留到下一个文件解码器初始化，表现为「位置还在黑边里、
     -- 字号还是上一部」。file-loaded 的 apply_all 虽会重写，但已晚于解码器 init。
+    -- v1.0.22：换片时挂起值一并作废（其内容全是托管键，本就是清场目标）；
+    -- 此刻播放已停止，强制立即写（绕过空档判断，sub-text 可能还留着旧值）。
+    runtime.style_list_reset()
     local cur = mp.get_property_native('sub-ass-style-overrides') or {}
     local kept = strip_managed(cur)
     if not same_list(cur, kept) then
-        mp.set_property_native('sub-ass-style-overrides', kept)
+        runtime.style_list_write(kept, true)
     end
+    single_style.managed_keys = {}
+    single_style.released = false
+    runtime.single_natural_order = false
+    runtime.single_layered_native = false
 end)
 
 -- 启动即应用一次：让 style-overrides 列表在任何字幕轨初始化**之前**就位
@@ -3286,16 +4097,25 @@ end)
 apply_all(false)
 
 mp.register_event('file-loaded', function()
+    -- v1.0.22：上个文件的挂起写入作废；本文件加载链（清自动预设 / 布局 /
+    -- 字号参照）全部发生在播放开始前，playback-time < 0 时空档门自动直写。
+    runtime.style_list_reset()
     -- v1.0.12：per-file 账本全部清零，别把上个文件的字号参照 / 行数带到新文件。
     ass_ref_units = nil
     ass_applied_header = nil
     ass_max_lines = 1
+    bilingual_preserve = false
+    single_style.released = false
+    runtime.single_natural_order = false
+    runtime.single_layered_native = false
     -- 自动预设只对彩色字幕生效，不跨文件泄漏：先清除上个文件由「彩色检测」写入的
     -- 样式（auto=true），使新文件从「字幕原样」起；随后 run_inspect 若判定彩色再套用。
     -- 附带好处：清除后内封字幕的像素检测能看到原配色，不被上一处 force+白字干扰而漏检。
     clear_auto_style(state.main)
     clear_auto_style(state.sec)
     layout = compute_layout()   -- CN+JP 双语自动布局（per-file；非中日双语为 nil）
+    -- 单轨双语没有 secondary-sid，靠 ASS Style 名识别；识别后同样保留原字号层级。
+    if not bilingual_preserve and ass_single_bilingual() then bilingual_preserve = true end
     apply_all(false)
     -- 登记本文件首个 ASS 头；之后 sub-ass-extradata 再变即视为「切轨」。
     reapply_ass_track(mp.get_property('sub-ass-extradata'))
@@ -3304,9 +4124,11 @@ mp.register_event('file-loaded', function()
     -- 与有界重试兜底，直到检出或超过 inspect_retries 次。
     inspect_gen = inspect_gen + 1
     inspect_done = false
+    runtime.reset_original = false  -- 新文件恢复正常自动检测 / 黑白预设
     inspected_internal = {}     -- v1.0.8：新文件重置逐轨检查账本
     inspect_attempts = 0
     inspect_total = 0           -- 新文件的累计尝试额度（硬上限，见 INSPECT_TOTAL_CAP）
+    fad_skip_count = 0          -- v1.0.17：淡入淡出连跳计数 per-file
     -- v1.0.13：上个文件可能留着待执行的重试 / 行数重排定时器。前者会让
     -- inspect_scheduled 一直为 true，新文件采样失败时不再排重试；后者会在
     -- 新文件里跑一次 refresh_barfit，把黑边状态带回来。
@@ -3323,8 +4145,8 @@ mp.register_event('file-loaded', function()
         inspect_armed = true
         run_inspect(gen)
     end)
-    -- 黑边检测在样式报告之后跑：报告显示 6s，refresh_barfit 内部会在
-    -- OSD 微扰重绘后把报告补回来（见 last_report_text）。
+    -- 黑边检测在样式报告之后跑：报告 overlay 自持显示（show-text 时代需要
+    -- 在微扰重绘后补发，v1.0.17 起不再需要）。
     barfit_gen = barfit_gen + 1
     local bgen = barfit_gen
     mp.add_timeout((o.inspect_delay or 1.2) + (o.letterbox_delay or 0.6), function()
@@ -3343,6 +4165,7 @@ local function reinspect_track()
     inspect_done = false
     inspect_attempts = 0
     inspect_total = 0
+    fad_skip_count = 0          -- 换轨后内容不同：淡入淡出连跳计数一并清零
     sub_text_was_empty = true
     -- 内封像素采样要求「还没被我们的 force 白字覆盖」：切到新轨前先撤掉上一条轨
     -- 的自动预设（只清 auto=true，用户手动设的样式不动），否则 inspect_style
@@ -3399,6 +4222,7 @@ local API_CALLS = {
     ['bold'] = true, ['outline'] = true, ['outline-color'] = true,
     ['color'] = true, ['preset-apply'] = true, ['preset-save'] = true,
     ['preset-reset'] = true, ['preset-toggle-colored'] = true,
+    ['single-spacing'] = true,
     ['preset-toggle-dual'] = true, ['preset-toggle-enabled'] = true,
     ['toggle-gray'] = true, ['toggle-all'] = true,
     ['letterbox-toggle'] = true, ['letterbox-refresh'] = true,
@@ -3462,7 +4286,8 @@ local function api_snapshot()
                   skip_dual = preset.skip_dual, color = preset.color,
                   outline_color = preset.outline_color,
                   outline = preset.outline, font = preset.font,
-                  size = preset.size, bold = preset.bold},
+                  size = preset.size, bold = preset.bold,
+                  single_spacing = preset.single_spacing},
     }
 end
 
@@ -3493,8 +4318,7 @@ end
 publish_api_state = function()
     local ok, json = pcall(utils.format_json, api_snapshot())
     if not ok then return end
-    -- 某些旧版 mpv 不提供 user-data 写入；pcall 兜住，绝不影响主流程。
-    pcall(mp.set_property_native, 'user-data/' .. API_PREFIX .. '/state', json)
+    mp.set_property_native('user-data/' .. API_PREFIX .. '/state', json)
 end
 
 local function api_action_list()

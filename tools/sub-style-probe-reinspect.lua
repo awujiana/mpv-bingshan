@@ -115,15 +115,26 @@ local function run_tracks()
         string.format('colored=%s white=%s internal=%s', tostring(colored),
             tostring(white), tostring(internal)))
     -- v1.0.13：逐轨检查进度从左上角 OSD 挪到 API state.internal_tracks。
-    -- 真机上也必须能读到，且字段要能随当前轨变化。
-    local a0 = api_state()
-    local it0 = a0 and a0.internal_tracks
-    record('ri-api-internal-tracks-field',
-        type(it0) == 'table' and it0.total == 1
-        and it0.checked ~= nil and type(it0.pending) == 'table',
-        type(it0) == 'table' and string.format('total=%s checked=%s',
-            tostring(it0.total), tostring(it0.checked)) or 'missing')
-    if not (colored and white and internal) then finish() return end
+    -- 真机上也必须能读到，且字段要能随当前轨变化。主脚本要等自己的
+    -- file-loaded 链扫完轨才发布 state；字体目录变大（E2E 复制整合包字体）
+    -- 会拖慢启动，单次 0.2s 后就读会把启动竞态误判成缺陷——轮询等
+    -- internal_tracks 反映内封轨，最多 3s。
+    local deadline = mp.get_time() + 3.0
+    local function check_internal_tracks()
+        local a0 = api_state()
+        local it0 = a0 and a0.internal_tracks
+        if type(it0) ~= 'table' or it0.total ~= 1 then
+            if mp.get_time() < deadline then
+                after(0.2, check_internal_tracks)
+                return
+            end
+        end
+        record('ri-api-internal-tracks-field',
+            type(it0) == 'table' and it0.total == 1
+            and it0.checked ~= nil and type(it0.pending) == 'table',
+            type(it0) == 'table' and string.format('total=%s checked=%s',
+                tostring(it0.total), tostring(it0.checked)) or 'missing')
+        if not (colored and white and internal) then finish() return end
 
     local steps = {
         {sid = colored, name = 'ri-colored-first', check = function(a, n0, n)
@@ -182,7 +193,9 @@ local function run_tracks()
             step()
         end)
     end
-    after(2.0, step)   -- 等主脚本 file-loaded 首检链落定（inspect_delay=1.2s）
+        after(2.0, step)   -- 等主脚本 file-loaded 首检链落定（inspect_delay=1.2s）
+    end
+    check_internal_tracks()
 end
 
 --------------------------------------------------------------------

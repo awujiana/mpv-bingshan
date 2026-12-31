@@ -41,6 +41,9 @@
 #       pos 110/111/112/150，底部 \pos 对白必须「盒高不缩水 + 完整在帧内」，
 #       PlayResY 倍率被钳在 ass_pos_shift_max，顶部 signs 仍可见。回归用户
 #       截图「对话字幕有一部分在视频外了」（修复前 pos=110 只剩 5 行像素）。
+#   5n. v1.0.16 中日双语双内封轨（lang=chi / jpn）：不得写共享 Fontsize /
+#       PlayResY；日语轨用原生 secondary-sub-scale 缩小，两轨用 sub-pos
+#       拉开距离。回归用户截图「中文和日语一样大、两行贴在一起」。
 #   ⚠ 第三方插件（.gitmodules 里的 submodule）自身的 Lua 报错由 lua_errors()
 #     按日志标签隔离，被测脚本与探针的任何报错仍然算 FAIL。
 # 用法（在 portable_config/ 下）：python tools/sub-style-e2e.py
@@ -103,6 +106,7 @@ PROBE_SHIFT = os.path.join(PORTABLE, 'tools', 'sub-style-probe-shift.lua')
 PROBE_TRACKS = os.path.join(PORTABLE, 'tools', 'sub-style-probe-tracks.lua')
 PROBE_REINSPECT = os.path.join(PORTABLE, 'tools', 'sub-style-probe-reinspect.lua')
 PROBE_BOUNDS = os.path.join(PORTABLE, 'tools', 'sub-style-probe-bounds.lua')
+PROBE_BILINGUAL_LAYOUT = os.path.join(PORTABLE, 'tools', 'sub-style-probe-bilingual-layout.lua')
 STATE_FILE = os.path.join(PORTABLE, 'uosc-subtitle-style-state.json')
 PRESET_FILE = os.path.join(PORTABLE, 'uosc-subtitle-style-preset.json')
 FONT_CACHE = os.path.join(PORTABLE, 'uosc-subtitle-style-fonts.json')
@@ -166,6 +170,21 @@ def main():
         print('uosc: %s（字体选择器断言强制）' % uosc_main)
     else:
         print('uosc: 未找到 %s —— 字体选择器三项将 SKIP' % uosc_main)
+
+    # 冒烟 fixtures 的作者字体（Noto Sans/Serif CJK SC）只随整合包 fonts/ 分发；
+    # 独立仓库测试环境解析不到它们时，libass 会把作者字体回落到渲染器默认字体
+    # （= 当前 sub-font），任何一次样式表重建（如 toggle-all 清列表）都会让主带
+    # 跟着 sub-font 走，font-per-track-main-unchanged 的「主带像素不变」判据就
+    # 失效了（真机实测 2704 → 2450）。从 mpv 目录的 portable_config 复制字体到
+    # <仓库>/fonts/（mpv 的 ~~fonts），与 scripts/uosc/ 副本同策略：.gitignore
+    # 已排除、后续 E2E 直接复用、不随源码分发。
+    prod_fonts = os.path.join(MPV_DIR, 'portable_config', 'fonts')
+    repo_fonts_dir = os.path.join(PORTABLE, 'fonts')
+    if not os.path.exists(os.path.join(repo_fonts_dir, 'NotoSansCJK-Bold.ttc')) \
+            and os.path.exists(os.path.join(prod_fonts, 'NotoSansCJK-Bold.ttc')):
+        shutil.copytree(prod_fonts, repo_fonts_dir, dirs_exist_ok=True)
+        print('fonts: %s → %s（测试副本，.gitignore 已排除，后续复用）'
+              % (prod_fonts, repo_fonts_dir))
 
     # uosc_staff_credits 是配置整合包里的另一份脚本；独立仓库没有它时，
     # 令 API 探针跳过职员表那 7 条断言（不伪造 PASS，直接不参与期望表）。
@@ -371,17 +390,30 @@ def main():
           '; '.join(serrs[:2]) + (' | 已忽略第三方插件报错 %d 行' % signored if signored else ''))
 
     # ---- 5. 预设样式：彩色才套用 / 白色保持原样 / 预设可修改并缓存 ----
-    # 六个真机用例（每次独立运行，watch-later 已隔离）：
-    #   A 彩色 fixture + 出厂预设 → 自动套用（override=force / 粗细 2 / 白字）
+    # 七个真机用例（每次独立运行，watch-later 已隔离）：
+    #   A 彩色 fixture + 出厂预设 → 自动套用（override=scale / 样式表配色 / 白字）
     #   B 白色 fixture            → 只报告不修改（override=scale / 粗细 0.5）
     #   C 白色 fixture            → 改样式 + preset-save → 断言落盘
     #   D 删 state 留 preset 缓存 → 重启 → 彩色套用缓存预设（洋红/绿描边/4）
     #   E 彩色 fixture + 次字幕轨（双语）→ 双轨跳过：不套用（override=scale /
     #     粗细 0.5），且字幕带保持黄色（与 A 同 fixture 差分 ⇒ 证明是双语生效而非偶然）
-    #   F 白字 + 紫描边(#481081) fixture → 描边是彩色 ⇒ 判彩色并转黑白（override=force /
+    #   F 白字 + 紫描边(#481081) fixture → 描边是彩色 ⇒ 判彩色并转黑白（override=scale /
     #     白字），字幕带由紫描边变黑描边（与 A 差分：A 考彩字变白，F 考彩描边也触发）
+    #   G v1.0.18 内封 ASS 白字 + 深灰紫描边(#4A4243，Fool Night 对白) → 非标准黑白
+    #     ⇒ 自动套用黑白预设：样式表配色即时生效、字幕带灰紫描边变纯黑、保持 scale
+    import importlib.util
+    spec_mkv = importlib.util.spec_from_file_location('sub_style_mkv_fixture_preset', MKV_FIXTURE)
+    mkvmod_preset = importlib.util.module_from_spec(spec_mkv)
+    spec_mkv.loader.exec_module(mkvmod_preset)
     FIXTURE_COLORED = os.path.join(PORTABLE, 'tools', 'sub-style-smoke-colored.ass')
     FIXTURE_PURPLE = os.path.join(PORTABLE, 'tools', 'sub-style-smoke-purple.ass')
+    FIXTURE_GRAY_OUTLINE = os.path.join(workdir, 'preset-gray-outline.mkv')
+    # 多帧真实视频流（250 帧 @25fps = 10s）：mpv 判为 Video 而非 Image，
+    # 内封 ASS 才暴露 sub-text 供像素采样检测；单帧图片型夹具 sub-text 恒 nil。
+    mkvmod_preset.build(FIXTURE_GRAY_OUTLINE, bars=0, fontsize=40,
+                        events=('GRAYOUTLINE',),
+                        primary_ass='&H00FFFFFF', outline_ass='&H0043424A',
+                        video_frames=250, fps=25)
 
     def probe_of(text):
         rs = {}
@@ -392,11 +424,15 @@ def main():
         return rs
 
     def run_preset_case(script, fixture, tag, expect, color='#FFFFFF', outline='2',
-                        sec_fixture=None):
+                        sec_fixture=None, internal=False, outline_color='#000000',
+                        reset=False):
         plog = os.path.join(workdir, tag + '-log.txt')
-        pcmd = [MPV, '--script=' + script, '--sub-file=' + fixture]
+        pcmd = [MPV, '--script=' + script]
         if sec_fixture:
-            pcmd += ['--sub-file=' + sec_fixture, '--secondary-sid=2']
+            pcmd += ['--sub-file=' + fixture, '--sub-file=' + sec_fixture,
+                     '--secondary-sid=2']
+        elif not internal:
+            pcmd += ['--sub-file=' + fixture]
         pcmd += [
                 '--vo=gpu',
                 '--screenshot-dir=' + workdir,
@@ -410,13 +446,20 @@ def main():
                 '--watch-later-dir=' + watch_dir,
                 '--save-position-on-quit=no',
                 '--no-resume-playback',
-                '--msg-level=all=info',
+                '--msg-level=all=info']
+        if internal:
+            pcmd += ['--ao=null']
+        pcmd += [fixture] if internal else [
                 'av://lavfi:color=c=gray:s=640x360:d=12:rate=25']
         penv = dict(env)
         penv['SUBSTYLE_PRESET_EXPECT'] = expect
         penv['SUBSTYLE_PRESET_COLOR'] = color
         penv['SUBSTYLE_PRESET_OUTLINE'] = outline
+        penv['SUBSTYLE_PRESET_OUTLINE_COLOR'] = outline_color
         penv['SUBSTYLE_PRESET_TAG'] = tag
+        penv['SUBSTYLE_PRESET_RESET'] = '1' if reset else '0'
+        if internal:
+            penv['SUBSTYLE_PRESET_LATE'] = '3.2'
         print('RUN(%s):' % tag, ' '.join(pcmd))
         pproc = run_mpv(pcmd, env=penv,
                                stdout=open(plog, 'w'), stderr=subprocess.STDOUT,
@@ -430,7 +473,8 @@ def main():
     for p in (STATE_FILE, PRESET_FILE):
         if os.path.exists(p):
             os.remove(p)
-    ta = run_preset_case(PROBE_PRESET, FIXTURE_COLORED, 'preset-a', 'applied')
+    ta = run_preset_case(PROBE_PRESET, FIXTURE_COLORED, 'preset-a', 'applied',
+                         reset=True)
     for p in (STATE_FILE, PRESET_FILE):
         if os.path.exists(p):
             os.remove(p)
@@ -443,7 +487,7 @@ def main():
     if os.path.exists(STATE_FILE):
         os.remove(STATE_FILE)
     td = run_preset_case(PROBE_PRESET, FIXTURE_COLORED, 'preset-d', 'applied',
-                         color='#FF00FF', outline='4')
+                         color='#FF00FF', outline='4', outline_color='#00FF00')
     # E 前全清（state + preset）→ 与 A 的唯一差别是多了次字幕轨
     for p in (STATE_FILE, PRESET_FILE):
         if os.path.exists(p):
@@ -456,15 +500,25 @@ def main():
         if os.path.exists(p):
             os.remove(p)
     tf = run_preset_case(PROBE_PRESET, FIXTURE_PURPLE, 'preset-f', 'applied')
+    # G：内封 ASS 白字 + 深灰紫描边（#4A4243，Fool Night 对白配色）⇒ 判非标准黑白，
+    #    通过样式表 PrimaryColour/OutlineColour 即时转成纯白/纯黑；不切 force。
+    for p in (STATE_FILE, PRESET_FILE):
+        if os.path.exists(p):
+            os.remove(p)
+    tg = run_preset_case(PROBE_PRESET, FIXTURE_GRAY_OUTLINE, 'preset-g', 'applied',
+                         internal=True)
 
     for tag, text, names in (
-            ('a', ta, ('early-shot', 'late-shot', 'preset-auto-applied')),
+            ('a', ta, ('early-shot', 'late-shot', 'preset-auto-applied',
+                       'preset-reset-clears', 'preset-reset-shot',
+                       'preset-reset-stays-original')),
             ('b', tb, ('early-shot', 'late-shot', 'preset-kept-original')),
             ('c', tc, ('preset-file-written', 'preset-save-keeps-current')),
             ('d', td, ('early-shot', 'late-shot', 'preset-auto-applied')),
             ('e', te, ('early-shot', 'late-shot', 'dual-track-present',
                        'preset-kept-dual')),
-            ('f', tf, ('early-shot', 'late-shot', 'preset-auto-applied'))):
+            ('f', tf, ('early-shot', 'late-shot', 'preset-auto-applied')),
+            ('g', tg, ('early-shot', 'late-shot', 'preset-auto-applied'))):
         rs = probe_of(text)
         for name in names:
             if name not in rs:
@@ -518,7 +572,7 @@ def main():
     # 字幕带 y 区间（640x360，pos=100 实测 y304-328；uosc 底栏在 y>348）
     BAND_LO, BAND_HI = 295, 335
     # 报告出现：A/B/D/E/F 的左上角区域都应有大量新像素（报告显示 6s 窗口）
-    for tag in ('a', 'b', 'd', 'e', 'f'):
+    for tag in ('a', 'b', 'd', 'e', 'f', 'g'):
         d = report_region_diff('preset-%s-early' % tag, 'preset-%s-late' % tag)
         check('preset-%s-report-shown' % tag, d is not None and d > 50,
               'diff=%s' % (d,))
@@ -535,6 +589,17 @@ def main():
           y_late is not None and y_early is not None
           and y_late < y_early * 0.25 and w_late is not None and w_late > 100,
           'yellow %s → %s, white=%s' % (y_early, y_late, w_late))
+    # A-reset：点「恢复默认」后等待超过 inspect_delay，字幕带必须回到原黄色，
+    # 不能被自动预设再次转白（用户反馈：恢复默认仍被强制转黑白）。
+    yr_reset = band_color_count('preset-a-reset', BAND_LO, BAND_HI,
+                                lambda r, g, b: r > 200 and g > 200 and b < 120)
+    wr_reset = band_color_count('preset-a-reset', BAND_LO, BAND_HI,
+                                lambda r, g, b: r > 225 and g > 225 and b > 225)
+    check('preset-a-reset-still-yellow',
+          yr_reset is not None and yr_reset > 100
+          and wr_reset is not None and w_late is not None
+          and wr_reset < w_late * 0.25,
+          'reset yellow=%s white=%s' % (yr_reset, wr_reset))
     # D：缓存预设（洋红 #FF00FF）⇒ late 字幕带出现洋红像素
     m_late = band_color_count('preset-d-late', BAND_LO, BAND_HI,
                               lambda r, g, b: r > 200 and b > 200 and g < 120)
@@ -578,9 +643,34 @@ def main():
           'purple %s → %s' % (f_early_purple, f_late_purple))
     check('preset-f-late-has-white', f_late_white is not None and f_late_white > 100,
           'white=%s' % (f_late_white,))
+    # G：内封白字 + 深灰紫描边 (#4A4243)。早图描边是灰紫；套用后灰紫消失、
+    #    描边变纯黑（#000000）、白字仍在；且全程不切 force（探针属性层已断言）。
+    def is_gray_purple(r, g, b):
+        return abs(r - 74) <= 12 and abs(g - 66) <= 12 and abs(b - 67) <= 12
+    # 只数字幕行（y314-343）：y272-309 是 uosc 控件图标的固定灰紫像素
+    # （early/late 恒 527 个），混进区域会把字幕描边已变黑的结果误判成残留。
+    G_BAND_LO, G_BAND_HI = 310, 345
+    g_early_gp = band_color_count('preset-g-early', G_BAND_LO, G_BAND_HI, is_gray_purple)
+    g_late_gp = band_color_count('preset-g-late', G_BAND_LO, G_BAND_HI, is_gray_purple)
+    g_late_black = band_color_count('preset-g-late', G_BAND_LO, G_BAND_HI,
+                                    lambda r, g, b: r < 25 and g < 25 and b < 25)
+    g_late_white = band_color_count('preset-g-late', G_BAND_LO, G_BAND_HI,
+                                    lambda r, g, b: r > 225 and g > 225 and b > 225)
+    check('preset-g-early-has-gray-outline',
+          g_early_gp is not None and g_early_gp > 50, 'gray-purple=%s' % (g_early_gp,))
+    check('preset-g-late-gray-outline-gone',
+          g_late_gp is not None and g_early_gp is not None
+          and g_late_gp < g_early_gp * 0.2,
+          'gray-purple %s → %s' % (g_early_gp, g_late_gp))
+    check('preset-g-late-has-black-outline',
+          g_late_black is not None and g_late_black > 100,
+          'black=%s' % (g_late_black,))
+    check('preset-g-late-has-white', g_late_white is not None and g_late_white > 50,
+          'white=%s' % (g_late_white,))
 
     perrs, pignored = [], 0
-    for tag, ptext in (('a', ta), ('b', tb), ('c', tc), ('d', td), ('e', te), ('f', tf)):
+    for tag, ptext in (('a', ta), ('b', tb), ('c', tc), ('d', td), ('e', te),
+                       ('f', tf), ('g', tg)):
         es, ig = lua_errors(ptext)
         pignored += ig
         perrs += [tag + ':' + l for l in es]
@@ -998,11 +1088,19 @@ def main():
                  events=('{\\pos(320,60)}TOPDIALOG',
                          '{\\pos(320,338)}FIRSTLINE\\NSECONDLINE'),
                  styles=(SIGN_STYLE,))
+    tr_bilingual = os.path.join(workdir, 'internal-cn-jp.mkv')
+    mkvmod.build(tr_bilingual, bars=0,
+                 lang='chi',
+                 events=('能够想象到 回转的景象',),
+                 extra_subs=[{'lang': 'jpn',
+                              'events': ('「イメージ」はあるんだ',)}])
     check('tr-fixtures-built',
           os.path.getsize(tr_switch) > 1024
-          and os.path.getsize(tr_styles) > 1024,
-          '%d / %d bytes' % (os.path.getsize(tr_switch),
-                             os.path.getsize(tr_styles)))
+          and os.path.getsize(tr_styles) > 1024
+          and os.path.getsize(tr_bilingual) > 1024,
+          '%d / %d / %d bytes' % (os.path.getsize(tr_switch),
+                                  os.path.getsize(tr_styles),
+                                  os.path.getsize(tr_bilingual)))
 
     def run_tracks(tag, mode, fixture):
         # 与 5g/5h 同理：残留 state 会让 ass_y_ratio() 误判成用户位移
@@ -1018,6 +1116,9 @@ def main():
             '--save-position-on-quit=no', '--no-resume-playback',
             '--msg-level=all=info', fixture,
         ]
+        if mode == 'bilingual':
+            tcmd.insert(-1, '--sid=1')
+            tcmd.insert(-1, '--secondary-sid=2')
         tenv = dict(env)
         tenv['SUBSTYLE_TRACKS_MODE'] = mode
         print('RUN(tracks-%s):' % tag, ' '.join(tcmd))
@@ -1060,6 +1161,16 @@ def main():
     )
     tracks_asserts('tr-styles-', run_tracks('styles', 'styles', tr_styles),
                    tracks_styles_expected)
+    tracks_bilingual_expected = (
+        'tr-bilingual-two-language-tracks',
+        'tr-bilingual-no-fontsize-flatten',
+        'tr-bilingual-no-playres-shift',
+        'tr-bilingual-native-positions',
+        'tr-bilingual-native-jp-scale',
+    )
+    tracks_asserts('tr-bilingual-',
+                   run_tracks('bilingual', 'bilingual', tr_bilingual),
+                   tracks_bilingual_expected)
 
     # ---- 5k/5l. v1.0.13：切轨与换片都必须重新检测 / 清场 ----
     # 5k 用「1 条内封 ASS + 2 条外挂 ASS」组合夹具，覆盖内封⇄外挂、彩色⇄白字、
@@ -1201,6 +1312,137 @@ def main():
         es, ig = lua_errors(btext)
         check('bnd-%s-no-lua-errors' % kind, len(es) == 0,
               '; '.join(es[:2]) + (' | 已忽略第三方插件报错 %d 行' % ig if ig else ''))
+
+    # ---- 5o. v1.0.18：单轨中日双语按 Style 分离 / 缩小 + 竖排(@)字体保向 ----
+    cn_style = ('Style: Dial-CN,Arial,78,&H00FFFFFF,&H000000FF,&H00000000,'
+                '&H00000000,0,0,0,0,100,100,0,0,1,5,0,2,23,23,50,1')
+    jp_style = ('Style: Dial-JP,Arial,80,&H00FFFFFF,&H000000FF,&H00000000,'
+                '&H00000000,0,0,0,0,100,100,0,0,1,5,0,2,30,30,10,1')
+    # Aegisub 的 @ 前缀 = 竖排字体（字形旋转 90°）。用户报障：全局 FontName
+    # 会把 OP/ED 两侧竖排职员表压成横排。此 Style 不参与上下分离（Alignment=4）。
+    vert_style = ('Style: Vert-CN,@Arial,44,&H00FFFFFF,&H000000FF,&H00000000,'
+                  '&H00000000,0,0,0,0,100,100,0,0,1,2,0,4,10,10,40,1')
+    bl_fixture = os.path.join(workdir, 'bilingual-style-layout.mkv')
+    mkvmod.build(
+        bl_fixture, bars=0, playres_y=1080,
+        events=('中文对白测试', '日本語の対白テスト', '竖排职员表テスト'),
+        event_styles=('Dial-CN', 'Dial-JP', 'Vert-CN'),
+        styles=(cn_style, jp_style, vert_style),
+    )
+    check('bl-fixture-built', os.path.getsize(bl_fixture) > 1024,
+          '%d bytes' % os.path.getsize(bl_fixture))
+    for p in (STATE_FILE, PRESET_FILE):
+        if os.path.exists(p):
+            os.remove(p)
+    bl_log = os.path.join(workdir, 'bilingual-layout-log.txt')
+    bl_natural_fixture = os.path.join(workdir, 'bilingual-style-natural.mkv')
+    mkvmod.build(
+        bl_natural_fixture, bars=0, playres_y=1080,
+        events=('日本語の対白テスト', '中文对白测试'),
+        event_styles=('Dial-JP', 'Dial-CN'),
+        styles=(cn_style, jp_style),
+        video_frames=200, fps=25,
+    )
+    bl_layered_cn_style = (
+        'Style: Dial-CN,Arial,78,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,'
+        '0,0,0,0,100,100,0,0,1,3,0,2,23,23,50,1')
+    bl_layered_jp_style = (
+        'Style: Dial-JP,Arial,52,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,'
+        '0,0,0,0,100,100,0,0,1,3,0,2,30,30,10,1')
+    bl_layered_fixture = os.path.join(workdir, 'bilingual-style-layered.mkv')
+    mkvmod.build(
+        bl_layered_fixture, bars=0, playres_y=1080,
+        events=('中文对白测试', '日本語の対白テスト'),
+        event_styles=('Dial-CN', 'Dial-JP'), event_layers=(1, 0),
+        styles=(bl_layered_cn_style, bl_layered_jp_style),
+        video_frames=200, fps=25,
+    )
+    bl_cmd = [
+        MPV, '--script=' + PROBE_BILINGUAL_LAYOUT,
+        '--sub-font=Noto Sans CJK SC',
+        '--vo=gpu', '--ao=null', '--pause=yes',
+        '--image-display-duration=inf',
+        '--watch-later-dir=' + watch_dir,
+        '--save-position-on-quit=no', '--no-resume-playback',
+        '--script-opts=uosc_subtitle_style-show_report=no,uosc_subtitle_style-letterbox_fit=no',
+        '--msg-level=all=info', bl_fixture,
+    ]
+
+    def run_bl(tag, mode_env, log_name, expected, env_extra=None, fixture=None):
+        log_path = os.path.join(workdir, log_name)
+        run_env = dict(env)
+        if env_extra:
+            run_env.update(env_extra)
+        cmd = list(bl_cmd)
+        if fixture:
+            cmd[-1] = fixture
+        print('RUN(%s): MODE=%s' % (tag, mode_env or 'layout'))
+        proc = run_mpv(cmd, env=run_env,
+                       stdout=open(log_path, 'w'), stderr=subprocess.STDOUT,
+                       timeout=240)
+        print('mpv(%s) exit=%d' % (tag, proc.returncode))
+        text = open(log_path, encoding='utf-8', errors='replace').read()
+        results = probe_of(text)
+        for name in expected:
+            if name not in results:
+                check('bl-%s-%s' % (tag, name), False, 'missing in log')
+            else:
+                check('bl-%s-%s' % (tag, name), results[name][0] == 'PASS',
+                      results[name][1][:180])
+        summary = re.search(r'PROBE SUMMARY pass=(\d+) fail=(\d+)', text)
+        check('bl-%s-summary-all-ok' % tag,
+              bool(summary) and summary.group(2) == '0',
+              summary.group(0) if summary else 'not found')
+        errs, ignored = lua_errors(text)
+        check('bl-%s-no-lua-errors' % tag, len(errs) == 0,
+              '; '.join(errs[:2]) + (' | 已忽略第三方插件报错 %d 行' % ignored
+                                    if ignored else ''))
+
+    # 轮次一（layout，无预置状态）：重载对照像素判据。按 Style 的 Fontsize
+    # 只在解码器 init 时生效（exp-fontsize 实验），必须在干净状态下重载。
+    run_bl('layout', None, 'bilingual-layout-log.txt', (
+        'bl-cn-margin-override', 'bl-jp-margin-override',
+        'bl-jp-fontsize-override', 'bl-outline-preset-capped',
+        'bl-no-global-fontsize',
+        'bl-no-global-playres', 'bl-original-two-language-lines-visible',
+        'bl-arranged-two-separated-bands', 'bl-chinese-above-japanese',
+        'bl-arranged-gap-tight',
+        'bl-japanese-remains-bottom', 'bl-japanese-shrinks',
+    ))
+    # 轮次二（font，无预置字体）：运行时选 Noto Sans CJK SC（与 --sub-font
+    # 基线同名），竖排(@)字体保向、全局 FontName 缺席，且必须两跳重建并回 scale。
+    with open(STATE_FILE, 'w', encoding='utf-8') as fh:
+        fh.write('{"version":2,"target":"main",'
+                 '"main":{"pos":100,"scale":1},'
+                 '"sec":{"pos":0,"scale":1}}')
+    run_bl('font', 'font', 'bilingual-font-log.txt', (
+        'bl-vertical-font-kept', 'bl-cn-font-plain', 'bl-no-global-fontname',
+        'bl-font-rebuild-two-hop-returned-scale',
+    ), env_extra={'SUBSTYLE_BL_MODE': 'font'})
+    for p in (STATE_FILE, PRESET_FILE):
+        if os.path.exists(p):
+            os.remove(p)
+    # 轮次三（natural）：日文事件在前，保留原生 MarginV 的紧贴排版。
+    run_bl('natural', 'natural', 'bilingual-natural-log.txt', (
+        'bl-natural-no-cn-margin-override', 'bl-natural-no-jp-margin-override',
+        'bl-natural-jp-fontsize-override', 'bl-natural-outline-preset-capped',
+        'bl-natural-chinese-above-japanese',
+    ), env_extra={'SUBSTYLE_BL_MODE': 'natural'}, fixture=bl_natural_fixture)
+    for p in (STATE_FILE, PRESET_FILE):
+        if os.path.exists(p):
+            os.remove(p)
+    # 轮次四（layered）：中文 Layer=1 / 日文 Layer=0，libass 不碰撞重排，
+    # 必须保留字幕组原生 MarginV 与 JP 原字号（首次自动套预设间距=原版）。
+    run_bl('layered', 'layered', 'bilingual-layered-log.txt', (
+        'bl-layered-no-cn-margin-override', 'bl-layered-no-jp-margin-override',
+        'bl-layered-no-jp-fontsize-override',
+        'bl-layered-chinese-above-japanese-tight',
+        'bl-layered-legacy-preset-stacks-spacing',
+        'bl-layered-legacy-preset-saved',
+    ), env_extra={'SUBSTYLE_BL_MODE': 'layered'}, fixture=bl_layered_fixture)
+    for p in (STATE_FILE, PRESET_FILE):
+        if os.path.exists(p):
+            os.remove(p)
 
     # ---- 6. 清理测试产物 ----
     for p in (STATE_FILE, PRESET_FILE, FONT_CACHE):

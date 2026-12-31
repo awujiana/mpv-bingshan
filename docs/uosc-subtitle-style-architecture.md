@@ -1,12 +1,13 @@
 # uosc_subtitle_style.lua 架构文档
 
-> 版本：2026-11-08（当前脚本 `-- @version: 1.0.15`：主/次分轨 + 字体选择器 +
+> 版本：2026-12-02（当前脚本 `-- @version: 1.0.17`：主/次分轨 + 字体选择器 +
 > 描边 + 位置避让 + 灰色/`\pos` 字幕样式表覆盖 + 视频内嵌上下黑边贴合 +
 > 全内封轨检查 + 内封定位 ASS 的 `Fontsize` 缩放/字号通道 + ±1px 字号微调 +
-> `PlayResY` 位移 + 切轨/换片重检 + 对外 API + **画面边界守护**）
+> `PlayResY` 位移 + 切轨/换片重检 + 对外 API + 画面边界守护 +
+> **淡入淡出不采样 + 报告独立 OSD 层**）
 > 适用范围：`scripts/uosc_subtitle_style.lua` 及其配置、测试与工具链。
 > 结论均标注「源码依据」或「本机实测」，未经验证的推断不写入本文件。
-> 版本演进见 §15~§23；§19 表格里的 `-- @version:` 行写于 v1.0.10，
+> 版本演进见 §15~§25；§19 表格里的 `-- @version:` 行写于 v1.0.10，
 > 当时的 `1.0.11` 只是后续修订注记，**当前值以脚本头为准**。
 
 ---
@@ -380,9 +381,11 @@ outline_color/outline/font/size/bold）。启动时 `load_preset()` 读取并逐
 `preset-save`/`preset-reset`/三个开关都会立即落盘。状态文件（`uosc-subtitle-style-state.json`）
 与预设文件**分离**：前者是「当前编辑到哪了」，后者是「要套用的目标样式」。
 
-**左上角报告的对齐安全**：`flash_tl` 临时把 `osd-align-x/y` 设为 left/top，
-显示后用定时器还原（记录原值，缺省 center/bottom）——否则用户后续所有 OSD 都会跑左上角。
-E2E 有还原断言。
+**左上角报告的对齐安全**：v1.0.17 起 `flash_tl` 走脚本私有 `osd-overlay`
+（`\an7` 左上角锚点），**完全不碰** `osd-align-x/y`，也不占 `show-text` 消息栈——
+旧实现「临时改对齐 + 定时器还原」会劫持其它 OSD 消息的位置、与其他 show-text
+互相顶掉（v1.0.17 报障的堆显示根因，见 §25.3）。E2E / 单测有「对齐恒不变 +
+报告进 overlay」断言（T32 / T57①）。
 
 ---
 
@@ -601,8 +604,9 @@ is_colored_hex(主色) or is_colored_hex(真实暗描边)
   `has_secondary_track() and preset.skip_dual` 时跳过并在报告里说明原因。
   该开关三路可达：`preset-toggle-dual` 消息 / 菜单项 / conf `preset_skip_dual`。
 
-报告用 `flash_tl` 显示在左上角，时长 `report_ms`（6s）；实现上是临时改 `osd-align`，
-**用完必须还原**。
+报告用 `flash_tl` 显示在左上角，时长 `report_ms`（6s）；v1.0.11~v1.0.16 的实现是
+临时改 `osd-align` 用完还原，**v1.0.17 起改脚本私有 `osd-overlay`，不再碰对齐**
+（§25.3）。
 
 ### 14.4 `auto` 标记：防跨文件串台
 
@@ -711,8 +715,9 @@ detect_bars(screenshot-raw('video'))
   `reset_style` 都会 `disable_barfit()`；
 - **还原**：`disable_barfit()` 把共享的 `sub-margin-y` 还回 `baseline.margin_y`
   并 `nudge_reconfigure()`，否则会跨文件泄漏、且画面停在上个位置不动；
-- **报告补回**：黑边重绘的 OSD 微扰会清掉左上角检测报告，
-  `last_report_text` 在 `refresh_barfit()` 末尾把原报告重新 `show-text` 一遍。
+- **报告不受微扰影响**：v1.0.11~v1.0.16 的空白微扰会清掉 show-text 报告、
+  需要在 `refresh_barfit()` 末尾补发一遍；**v1.0.17 起报告是独立 `osd-overlay`，
+  微扰清不到，补发路径已删**（§25.3）。
 
 ### 16.4 配置（`script-opts/uosc_subtitle_style.conf`）
 
@@ -993,7 +998,7 @@ v1.0.7 之后，脚本内部积累了大量「外部脚本想知道但拿不到�
 
 | 标识 | 当前值 | 何时递增 |
 | --- | --- | --- |
-| `-- @version:`（脚本头） | `1.0.15`（本节撰写时为 `1.0.10`；v1.0.11 见 §20，v1.0.15 见 §23） | **任何**功能改动，否则自更新器误判本地版本（§18.7） |
+| `-- @version:`（脚本头） | `1.0.17`（本节撰写时为 `1.0.10`；v1.0.11 见 §20，v1.0.15 见 §23，v1.0.16 见 §24，v1.0.17 见 §25） | **任何**功能改动，否则自更新器误判本地版本（§18.7） |
 | `API_VERSION`（对外契约） | `1.0.0` | 仅不兼容改动：删字段/改类型 → MINOR，改调用格式或回复消息名 → MAJOR |
 
 新增可选字段不升 API 版本；`list-actions` 动态返回白名单，调用方不必硬编码数量。
@@ -1118,8 +1123,11 @@ conf 新增 `show_report=yes`（`no` 永久关闭）。设计要点：
 
 - `flash_tl()` 是左上角 `show-text` 的**唯一出口**，关闭时直接 `return`：不
   `show-text`、**不临时改 `osd-align-x` / `osd-align-y`**（避免影响别的 OSD）。
+  （本节为 v1.0.11 的历史设计；v1.0.17 起 `flash_tl` 改走 `osd-overlay`，
+  见 §25.3，但「唯一出口 + 关闭即 return」的语义不变。）
 - `refresh_barfit()` 里「OSD 微扰后补回报告」的路径同样加 `runtime.show_report`
-  判断，否则关掉的报告会被这条路径偷偷放回来。
+  判断，否则关掉的报告会被这条路径偷偷放回来。（该补发路径 v1.0.17 已删除，
+  见 §25.3。）
 - 只管显示：样式检测、灰色/彩色识别、自动黑白预设、全内封轨检查、上下黑边贴合、
   位置/字号通道**全部照常执行**，功能一点不少。
 - 菜单「显示左上角检测报告」+ 消息 `report-toggle` 是**运行时**开关（不落盘，
@@ -1490,3 +1498,299 @@ local ok = s.bot.n > 100
 
 > 本次 v1.0.14 → **v1.0.15**。这是一条**不变量**：`ass_y_ratio()` 恒 ≤ `ass_y_limit`，
 > 任何新增位移来源都必须过 `y_ratio_limit()`，且新增真机断言必须检查「盒高不缩水」。
+
+## 24. v1.0.16：中日双语字幕保留原字号层级
+
+### 24.1 用户报障与根因
+
+用户提供两张对照截图：脚本自动适配后，中文对白与日语对白变成**同一字号**且几乎贴在一起；点「恢复默认」后，字幕组自带的样式恢复为「中文大、日语小、两行有行距」。
+
+根因是 v1.0.9 引入的内封 ASS 共享通道：
+
+| 通道 | 作用域 | 双语副作用 |
+| --- | --- | --- |
+| `sub-ass-style-overrides` 的 `Fontsize=` | 改写解码器级 `track->styles` | 一张 ASS 样式表只有一个 `Fontsize` 覆盖 ⇒ 多 Style 的中文/日文字号层级被压平 |
+| `PlayResY=` | 同样是解码器级共享 | 两轨 `_pos` 一起位移，原本分开的两行贴到一起 |
+| `sub-scale` 被归 1 | 避免普通对白「scale × Fontsize」双叠加 | 吃掉 `dual_layout_scale=0.8`，日语轨不再被缩小 |
+
+换言之，v1.0.9 的通道对「单语种内封对白」是对的，但遇到「字幕组已经排好版的中日双语」就是破坏性覆盖。v1.0.12 的 `ass_track_match()` 又会按首次适配的字号占比把后续轨归一化，进一步把双轨差异抹掉。
+
+### 24.2 修复：双语让位给原生通道
+
+新增 per-file 状态 `bilingual_preserve`：
+
+- `end-file` / `file-loaded` 清零，不写状态文件、不跨文件泄漏；
+- `compute_layout()` 识别为「一中一日」双轨时置 `true`；
+- 单轨 ASS 由 `ass_single_bilingual()` 识别：Style 名含 Chinese/Japanese/CN/JP/中文/日文等标记；
+- 若 Style 名没有语言信息，`ass_note_text()` 在对白里同时检出日文假名（UTF-8 `E3 81/82/83`）与汉字（`E4..E9`）时兜底识别，并撤回此前写入的共享覆盖。
+
+置位后：
+
+```lua
+ass_channel_active()   -> false   -- 不写 Fontsize
+ass_pos_shift_active() -> false   -- 不写 PlayResY
+barfit_active()        -> false   -- 双语不使用黑边贴合的同倍率
+```
+
+双轨布局随之自然落到 mpv 原生通道：
+
+| 轨 | `sub-pos` | `sub-scale` | 说明 |
+| --- | --- | --- | --- |
+| 中文 | `PUSH_MAX - pos_min_gap` = 75 | 1（不动） | 位于日语之上，默认间距 25% 屏高 |
+| 日语 | `PUSH_MAX` = 100 | `dual_layout_scale` = 0.8 | mpv 原生缩放，视觉上小于中文 |
+
+单轨双语不写任何 `Fontsize` / `PlayResY`，字幕组原本的 Style 字号与 `\N` 行距完整保留。轨道语言识别也从只认 ISO 639 扩到 title 常见写法（`简体中文`、`日本語`、`Chinese`、`Japanese` 等）。
+
+### 24.3 门禁
+
+| 层 | 位置 | 结果 |
+| --- | --- | --- |
+| 单测 T61 | `tools/sub-style-test.lua` | 双轨 title 识别、`sub-pos=75/100`、`secondary-sub-scale=0.8`、无 `Fontsize`/`PlayResY`；单轨多 Style 在用户改位置后仍不写覆盖；假名+汉字兜底识别并清场；446 → **458 条全绿** |
+| 真机 5n | `tools/sub-style-probe-tracks.lua` `MODE=bilingual` | 两条 `lang=chi/jpn` 内封 ASS 轨，断言无共享覆盖、原生位置与原生日语缩放；夹具 `sub-style-mkv-fixture.py` 新增 `lang=` |
+| 回归 | E2E 5a–5m | 既有 318 条全部保持 PASS；加上 5n 后独立仓库 **325 条 PASS / 0 FAIL**，`sub-style-test` 全部旧用例不变 |
+
+> v1.0.15 → **v1.0.16** 的不变量：中日双语文件不得写 `Fontsize` / `PlayResY`；
+> 双轨必须用 `secondary-sub-scale` 而非共享通道缩小日语。API 版本不变。
+
+## 25. v1.0.17：淡入淡出事件不采样、左上角报告改独立 OSD 层
+
+### 25.1 用户报障与根因
+
+用户报障（`E:\下载的影视资源\09.mkv`，两截图）：
+
+1. **内封字幕本来就是正确的白字黑边，却被套用了预设样式**：左上角报告显示「内封字幕(像素采样)：主色 #728392 · 描边 #0E2232 · 饱和 #1E3648 → 已套用预设样式（黑白）」，而实际对白是标准白字黑边（第二张截图）。
+2. **左上角报告与其他消息堆显示**：报告画在职员表字幕（`\fad(1000,200)` 淡入淡出的顶部居中事件）第一行上，两层文字互相叠写。
+
+真机复现（mpv 从 0 播放、1x 速率）把两个问题钉成同一条时序链：
+
+| 时间点 | 观察 |
+| --- | --- |
+| 0 ~ 11.0s | 片头无对白，检测重试链每 1s 采一次空 |
+| 11.0 ~ 16.1s | 本片**第一句字幕事件**是职员表：`{\fad(1000,200)\bord1.5\blur1}本字幕由…`，顶部居中 |
+| ~11.7s | sub-text 由空转非空 → 观察器触发 `run_inspect` → **淡入仅 ~70% 透明度时立即采样** |
+| 13.5s | `sub-ass-style-overrides` 已写入 `PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000` —— 预设错误套上 |
+
+根因（采样物理）：`\fad` 淡入中字形是半透明的，2px 步进差分阈值（|ΔB|+|ΔG|+|ΔR| > 60）在低透明度阶段**只有深色描边混色像素能过阈**，白色字芯被排除 ⇒ 采到 #728392 / #0E2232 一类「灰蓝彩色」⇒ `is_standard_black_white=false` ⇒ `needs_preset()` 判彩色 ⇒ 对一部根本不需要改的字幕套了预设。报告在 11.7s 弹出、显示 6s，与职员表（显示到 16.1s）同屏 ⇒ 堆叠。
+
+第二个问题的机制层根因：`flash_tl()` 旧实现**临时改全局 `osd-align-x/y` 再 `show-text`**——报告与其它脚本 / 本脚本底部提示共用同一个 show-text 消息栈（互相顶掉；对齐被劫持窗口内其它消息也会被画到左上角），且会被黑边贴合的空白微扰（`show-text ' '`）清掉、需要「补报告」补救。
+
+### 25.2 修复一：`\fad` / `\fade` 事件不采样
+
+- `inspect_style()` 像素采样入口读 `sub-text-ass`，含 `\fad(` / `\fade(` 的事件本轮**不采样**（返回 `transition` 标记），按「字幕未就绪」处理；
+- `run_inspect()` 收到 `transition` 后每 1s 重试一次，**不消耗 `inspect_attempts`**（额度留给真正采不到的场景），`inspect_total` 硬上限 100 仍然兜底；
+- 连续跳过 `INSPECT_FAD_SKIP_MAX=3` 次后照常采样——保住「每句对白都带 `\fad` 的彩色字幕」（部分字幕组给所有对白加淡入淡出）仍能识别转黑白；跳过计数 per-file，`file-loaded` / `inspect` / `reinspect_track` 清零，检测成功后也清零；
+- 效果（09.mkv）：淡入 1s + 重试节奏 1s ⇒ 实际采样落在淡入完成后的职员表（白字黑边、透明度 100%）⇒ 判「标准白字黑边」保持原样，`show_keep_original=no`（默认）下**连报告都不弹**——截图里的堆叠与错套预设同时消失。
+
+### 25.3 修复二：左上角报告改独立 `osd-overlay`
+
+`flash_tl()` 改用 `mp.create_osd_overlay('ass-events')`：
+
+- `\an7\pos(mx,my)` 锚定左上角，`mx/my/fs` 按 mpv 的 OSD 720p 基线随 `osd-height` 缩放（等价旧版 show-text 的 left/top + 默认边距观感）；
+- `res_x/res_y` 取实时 `osd-width/height`（1 单位 = 1 物理像素）；多行报告的 `\n` 转 `\N`；
+- **不 show-text、不改 `osd-align-*`**：与其它脚本的 show-text 流量完全隔离，互不顶掉、互不堆叠；黑边贴合的空白微扰清不到它，`refresh_barfit()` 的「补报告」路径随之删除；
+- 自持显示计时（`report_ms` 后移除），`end-file` 显式杀定时器并 `remove()`，旧文件的报告不再挂进新文件；
+- `runtime.report_shown` 计数、`runtime.last_report_show`、`show_report` / `show_keep_original` 开关语义全部不变（探针 / E2E 判据沿用）。
+
+### 25.4 门禁
+
+| 层 | 位置 | 结果 |
+| --- | --- | --- |
+| 单测 T62 | `tools/sub-style-test.lua` | `\fad` 职员表轮次不采样、不套预设、不出报告（彩色帧夹具反证）；干净对白轮次采样成功并出「保持原样」报告 |
+| 单测 T63 | 同上 | 连跳 3 次后第 4 次照常采样：每句 `\fad` 的彩色字幕仍被转黑白（`sub-color=#FFFFFF`） |
+| 单测改写 | T32 / T37 / T48 / T57① | T32 改「永不改 osd-align + 报告进 overlay」；T37 改断言移除定时器延迟跟随 `report_ms`；T48 改「空白微扰后 overlay 仍存报告」（补报告路径已删）；T57① 同语义改写；stub 新增 `create_osd_overlay` / `timer_durs` |
+| 真机回归 | E2E 5a–5n + probe-shift report | 报告区像素判据（y<36, x<420）在 overlay 下依旧命中；`sh-report-no-osd-align-change` 由「条件成立」变「恒成立」；全套 **PASS fail=0** |
+
+> v1.0.16 → **v1.0.17** 的不变量：检测采样不得采「正在淡入 / 淡出的事件」；
+> 左上角报告不得占用 show-text 消息栈、不得改全局 `osd-align-*`。API 版本不变。
+
+## 26. v1.0.18：单轨双语按 Style 排版、竖排(@)字体保向
+
+### 26.1 报障与根因
+
+用户报障（《Fool Night 02》截图）：字幕轨只有一条「简日双语」ASS，`sub-text-ass`
+显示为「中文\N日文」两行同屏，中文 `Dial-CN=78/MarginV50` 与日文 `Dial-JP=52/MarginV10`
+在画面上大面积重叠。v1.0.16 对所有单轨双语一律「完全不写覆盖」，无法只移动其中一种语言。
+真机读 `sub-ass-extradata` 确认该片是多 Style 结构（`Dial-CN` / `Dial-JP` / OP / ED / Note / Ruby …），
+具备按 Style 定向覆盖的条件。
+
+第二起报障：脚本选过字体后，OP/ED 两侧的竖排职员表变横排。根因是 ASS 竖排靠
+**字体名 `@` 前缀**（字形旋转 90°，Aegisub 里显示为 `@` 开头的字体），全局
+`FontName=` 覆盖把所有样式统一成横排字体。
+
+### 26.2 实现
+
+- `ass_style_info()` 解析 `[V4+ Styles]` 的 Format 列名，取每个 Style 的
+  Alignment / MarginV / **Fontname**；
+- `main_dialogue_lang_hint()` 只认底部对齐（Alignment 1/2/3）且语言可识别的
+  Style，排除 Top / OP / ED / IN / Staff / Note / Screen / Title / Sign / FX /
+  Ruby / Comment / Karaoke 与中性名；
+- `single_language_style_entries()` 生成定向覆盖：中文在上、日文最下、英文居中
+  （日文先按 `CN×dual_layout_scale` 限缩、再 ×`jp_size_ratio=0.85` 四舍五入；
+  主对白描边按默认预设 `outline_cap=3` 封顶（原 >3 压到 3，原 <3 保持）；`MarginV` 按 **自适应行距**向上堆叠：
+  下排行盒 `字号 + 2×实际描边` + `max(2, floor(4%×字号))`，详见 §26.5；
+  总高度放不下时整体放弃）；
+- 字体覆盖统一 `push_font_entry()`：中文 Style 定向写 `CN.FontName`（中文本身
+  是 `@` 字体时保前缀），再对**每个 `@` 开头的样式**写 `Style.FontName=@新字体`
+  保向，去重后纳入 `single_style.managed_keys`，每轮按完整键名清理、`end-file` 清空；
+- 语言识别扩展：`Dial-CN` / `Dial-JP` / `Dial-EN` 等带分隔符词段、`english/eng/英文/英语/en`；
+  双轨 `compute_layout()` 新增中英组合（EN 置底、不缩放）。
+
+### 26.3 边界与门禁
+
+| 项 | 结论 |
+| --- | --- |
+| 事件内联 `\pos` / 同事件 `\N` 双语 | 不拆（不解析 Dialogue 文本、不改事件），保持原样。若某句片源把双语写成同一事件 `\N` 双行共用 `Dial-CN=78`，这一句无法按行缩放（libass 无按行覆盖通道，事件改写需重建解码器，属禁区）；但《Fool Night 11》真机 IPC 与墨迹行高（中文 50px、日文 34px = 78/52 比例）确认该片对白是**两条独立 Style 事件**，`Dial-CN` / `Dial-JP` 定向分离有效（v1.0.18 §26.5 实测） |
+| 共用同一 Style 的双语 | 无法识别语言，不写定向覆盖 |
+| 总高度 > `PlayResY` | 不强制重排（防把中文推出画面，T65 回退用例） |
+| 用户手动调位置 / 缩放 | `single_style.released=true`，本文件内 MarginV/Fontsize 让位；CN 字体覆盖保留 |
+| API / conf | 不新增字段、动作或键；API 仍 `1.0.0` |
+
+| 层 | 位置 | 结果 |
+| --- | --- | --- |
+| 单测 T64 / T65 / T66 | `tools/sub-style-test.lua` | 78/52 真实片源布局、EN 三行顺序、JP 限字号、字体作用域、手动让位、换片清场、超高回退、竖排 `@` 保向（无字体时不写 FontName） |
+| 真机 5o（layout 轮） | `tools/sub-style-probe-bilingual-layout.lua` | 无预置状态 + 重载对照：原始 / 排版两帧差分，检查覆盖项、分离带、中文在上、日文贴底、**对白带行距收紧（gap≤8px）**、JP 像素缩小 |
+| 真机 5o（font 轮） | 同上（`SUBSTYLE_BL_MODE=font`） | 预置 state 字体：`Vert-CN.FontName=@Noto Sans CJK SC`（竖排保向）、`Dial-CN.FontName` 无 `@`、无全局 `FontName=` |
+| 门禁 | 全套 | 单测 **529** 条全绿；E2E 15 组 5a–5o **374 条 PASS / 0 FAIL** |
+
+> ⚠ **本机实测（mpv 0.41，exp-fontsize 实验）**：按 Style 的 `Fontsize` 覆盖
+> **只在字幕解码器 init 时生效**；会话中途改写 `sub-ass-style-overrides` 列表，
+> 同一解码器只会重新应用 `MarginV` / `FontName` 等字段，`Fontsize` 保持 init 时的值
+> （实验：init 时写 `Dial-JP.Fontsize=62.4` 生效；中途改写为 `20` 后带位置不变）。
+> 因此布局像素判据必须走「重载文件 → 覆盖随新解码器 init」的 5o layout 轮，
+> 不能用「同一会话内先删后写回」的 A/B 对照。这与 §19「override 变化触发
+> UPDATE_SUB_HARD 重建」并不矛盾——重建会重读属性，但 per-style Fontsize
+> 的应用时机在 mpv 内部绑定于 track 样式表的首次构建。
+
+> v1.0.17 → **v1.0.18** 的不变量：单轨双语禁止全局 `Fontsize` / `PlayResY`；
+> 字体覆盖不得丢失 `@` 竖排前缀；**双语文件禁用 force 渲染**（force 用
+> `sub-font-size` 统一渲染对白，压平 CN/JP 字号层级——用户实机实证：
+> `font=Noto` 状态启动时切 force，Dial-CN=78 与 Dial-JP=52 渲染成同字号；
+> `wants_force()` 在 `bilingual_preserve` 时短路，file-loaded 识别双语后
+> force→scale 切回，样式表字号随新渲染立即恢复；**force 触发条件进一步
+> 收紧到显式 `size` / `outline`（全部文件）**——字体/颜色不再切 force，
+> 彩色→黑白经样式表完成、字号层级全程保留，黑白字幕不动）。样式级彩色仍由黑白预设
+> 经样式表 `PrimaryColour` / `OutlineColour` 替换（不走 force）；**内联
+> `\1c` 逐词彩色（强调词/歌词）在双语文件上保留原色**——歌词不是对白
+> 对话字幕，样式表覆盖不了内联标签（用户确认，2026-12-15）。定向键必须
+> 可完整清理。API 版本不变。
+
+### 26.4 补：标准白字黑边的描边判据 / 自动预设不写描边粗细
+
+报障（用户截图《Fool Night 09》「不要 / やめろ」）：取消 force 渲染后字幕仍是白字 +
+`#4A4243` 深灰紫描边，预设没有把它转成黑白。真机 IPC 证据：`sub-ass-style-overrides`
+无颜色项、`sub-ass-override=scale`、`sub-ass-extradata` 中 `Dial-CN` / `Dial-JP`
+均为 `PrimaryColour=&H00FFFFFF`、`OutlineColour=&H0043424A`（RGB 74,66,67，亮度 69、
+饱和度 8）。
+
+| 项 | 结论（源码 + 真机实证） |
+| --- | --- |
+| 采样缝档 | `sample_rendered_colors()` 旧逻辑主色 `lum ≥ 100`、描边 `lum < 60`，`#4A4243`（lum 69）落在 60~100 既不进主色也不进描边，`info.outline_color=nil`、`colored=false` |
+| 标准黑白判据 | 旧 `is_standard_black_white()` 只查主色 ≥235，不查描边；白字 + 深灰紫描边被误判为标准白字黑边 → 预设跳过。现改为「主色近白（各通道 ≥235）+ 描边近纯黑（平均通道 ≤48）」；描边阈值改成 `lum < 100` 与主色无缝衔接；`outline_from_accent` 派生的虚假描边（少量抗锯齿 fringe）不参与近黑判定（T46b 守住） |
+| 内外挂 | 新增 `is_white_with_nonblack_outline(info)`（主色近白 + 描边存在且非近黑），内封像素/外挂解析都走；不扩大原有彩色/灰色窄判据（T28 深色主色保持原样） |
+| 自动预设不切 force | `apply_preset(quiet, is_auto)` 自动套用（`is_auto=true`）只写主色/描边色，不写 `t.outline`——否则 `needs_force()` 因显式 outline 成立而切 force，`sub-font-size` 会压平多 Style 字号层级；手动「套用预设样式」仍完整写入 `preset.outline` |
+| scale 模式颜色即时生效 | 本机实测（mpv 0.41，640×360 外挂 ASS，override=scale 不变）：中途把 `PrimaryColour=&H00FFFFFF` / `OutlineColour=&H00000000` 写进 `sub-ass-style-overrides`，前后帧差分显示描边 `#4A4243` → `#000000`、白字像素数不变；不依赖设置 override 或微扰。`Outline=` 键同样可在 scale 模式改写样式表描边粗细（实验：`Outline=5` 描边像素 2742 → 5549），但自动预设未采用它（会改到所有 Style 的粗细） |
+| 真机夹具边界 | 图片型（单帧 MJPEG、`--image-display-duration=inf`）内封 ASS 夹具下 mpv 不暴露 `sub-text`（恒 `nil`），像素采样检测无法触发；E2E 的 preset-g 改用 `video_frames=250, fps=25` 生成多帧真实视频流（mpv 判为 `Video`），并把字幕块排在视频块之前（否则 250 帧末尾的 tc=0 字幕块延迟 5s+ 才解码），默认样式配色用 `primary_ass='&H00FFFFFF'` / `outline_ass='&H0043424A'` 复现报障 |
+
+| 层 | 位置 | 结果 |
+| --- | --- | --- |
+| 单测 T69 | `tools/sub-style-test.lua` | 内封白字 + `#4A4243` 描边检出并套预设、不写 outline-size、保持 scale、样式表写入配色且无 Fontsize/PlayResY；标准白字黑边保持原样；外挂解析路径同判 |
+| 真机 preset-g | `tools/sub-style-e2e.py` + `probe-preset.lua` | 内封多帧 MKV：override=scale、`sub-outline-size` 保持基线 1.65、样式表含 `PrimaryColour` / `OutlineColour`；截图灰紫描边 1830 → 281、纯黑 1822、白字 1567、报告区差分 4234 |
+| 门禁 | 全套 | 单测 **529** 条全绿；E2E 15 组 5a–5o **374 条 PASS / 0 FAIL** |
+
+### 26.5 补：单轨双语行距自适应收紧（1.3 → 30px → 25px）
+
+报障一（用户截图《Fool Night 11》「是她逼我妹妹转花的… / その人は妹を転花させた…」）：
+白字黑边已正确，但中文与日文两行上下空白偏大（约 37px），要求「缩小一点，要能自动适应间距」。
+真机 IPC 证据：覆盖列表含 `Dial-CN.MarginV=78` / `Dial-JP.MarginV=10`，样式表
+`Dial-CN 78/MarginV50`、`Dial-JP 52/MarginV10`；1080p 同字号复现墨迹带中文
+941..990、日文 1029..1062，可见间距 38px，与截图一致（确认是两条独立 Style 事件）。
+
+| 项 | 结论（源码 + 真机实证） |
+| --- | --- |
+| 根因 | `single_style.line_gap = 1.3` 按 `ceil(下排 margin + 1.3×下排字号)` 堆叠，比 libass 行盒多留约 `0.2×字号`（52 字号约 10px） |
+| 第一轮实现 | 自适应行距 `1.10×下排字号 + max(2, 4%×字号)`；1080p margin78 → margin70，间距 38 → **30px**（中文 949..998、日文 1029..1062） |
+| libass 碰撞阈值（真机细化） | 逐字体/描边扫描：行盒碰撞阈值 = **下排字号 + 2×描边**（Noto 52/描边3 → diff58；52/描边1 → diff54；52/描边0 → diff52；六种字体一致）。低于阈值时 libass 把后一个事件（JP）整行推到中文上方，出现「日文在上、中文在下」错序 |
+| 无法绕过碰撞 | 直接改事件 Layer 为 1 可绕过碰撞（0/1 层 m60：CN 959..1008、JP 1029..1062，不换序），但 mpv 样式覆盖不支持改事件 Layer（实测 `Dial-JP.Layer=1` / `Layer=1` / `Dialogue.Layer=1` 均被忽略）；`Collisions: Reverse` / mpv `--sub-line-spacing` / `--sub-ass-force-margins` 也不改变单行碰撞盒；`ScaleY` 等比例缩放同样按视觉字号计算行盒，无收益 |
+| 报障二 | 第一轮 30px 后用户仍反馈「还是上下行距很宽」。给出可量化取舍后用户选择「描边减细 + 日文略小」：主对白描边 3 → 1、日文字号 52 → 44（间距 25px） |
+| 报障三 | 用户随后要求「默认预设的黑色描边再厚一点」：出厂预设 `preset_outline` 2 → **3（特粗）**，主对白 `outline_cap` 同步 1 → **3**（原描边 >3 封顶到 3；原 0/1/2 保持原样不反向加粗；Top/OP/Sign/Vert 不动） |
+| 最终实现（自适应） | `single_style = {outline_cap=3, jp_size_ratio=0.85, line_gap_ratio=0.04, min_line_gap=2}`；JP 有效字号 = `round(min(原字号, CN×dual_layout_scale) × 0.85)`（52 → 44）；主对白 Style 原描边 >3 时定向写 `Style.Outline=3`；`single_stack_step(size, outline) = size + 2×outline + max(2, floor(4%×size))`，EN/CN/三行堆叠/总高度检查同一公式，全部定向键仍纳入 `managed_keys` 清理 |
+| 最终真机对照（1080p Noto 78/52） | 旧：中文 941..990、日文 1029..1062、间距 **38px**；描边1 方案 `Dial-CN.MarginV=58` 间距 25px；当前默认预设描边3：`Dial-JP.Fontsize=44` + `Dial-CN.Outline=3` / `Dial-JP.Outline=3` + `Dial-CN.MarginV=62`，中文 957..1006、日文 1036..1063、间距 **29px**（黑边明显加粗） |
+| 探针修正 | 旧 5o 用 `bands[1]` 当「中文带」，实际是画面中部 175..187 的竖排 `Vert-CN` 职员表，中文在上的判据被弱化；现 `dialogue_bands()` 只取下半部（`y0 ≥ 60%` 帧高）对白带，断言 CN 带在 JP 带上方且 `1 ≤ gap ≤ 8px`，夹具原描边 5 封顶后断言 `Dial-CN.Outline=3` / `Dial-JP.Outline=3` / `Vert-CN.Outline=nil`。360 帧夹具最终 `Dial-JP.Fontsize=53`、`Dial-CN.MarginV=71`、gap=5px |
+| 单测 | T64/T65/T66 期望按最终公式更新；新增 `t64-jp-size-tightened`（52→44）、`t64-outline-capped-at-preset`（原 5 → CN/JP 描边=3）、`t65-jp-tightened-in-three-lines`（三行场景同为 44）；小字号用例 40→34 时 CN MarginV 取 52（公式值已高于原生下限 50），证明非写死像素 |
+
+| 层 | 位置 | 结果 |
+| --- | --- | --- |
+| 单测 | `tools/sub-style-test.lua` | T64/T65/T66 共 32 条，覆盖描边收紧、日文缩小、行距自适应与清理；总 **529 条全绿** |
+| 真机 5o | `tools/sub-style-probe-bilingual-layout.lua` | `Dial-CN.MarginV=71`、`Dial-JP.Fontsize=53`、CN/JP `Outline=3`、对白带 `gap=5px`、中文在上 / 日文贴底 / 日文缩小全部 PASS |
+| 门禁 | 全套 | 语法 42 文件 FAIL 0；单测 **529**；conf 52 项 PASS；E2E 15 组 **374 条 PASS / 0 FAIL** |
+
+### 26.6 补：恢复默认后被自动预设顶回（reset 应按当前文件保持原样）
+
+用户报障 + 截图：点菜单「恢复默认」后，左上角仍显示「已套用预设样式（黑白：主色 #FFFFFF / 描边 #000000）」，
+字幕仍被强制转黑白。复现链：`reset()` 清空 state、`apply_all(true,true)` 把字幕还原为原始样式后，
+旧代码在末尾写 `inspect_done=false` 并 `mp.add_timeout(inspect_delay=1.2, run_inspect)`；
+1.2s 后像素采样再次识别到原始字幕（如白字 `#4A4243` 描边）为非标准黑白，自动 `apply_preset` 把样式表
+`PrimaryColour/OutlineColour` 写回纯白/纯黑，于是「恢复默认」只生效了 1.2 秒。
+
+| 项 | 结论（源码 + 真机实证） |
+| --- | --- |
+| 修复 | `reset()` 不再预约 `run_inspect`：`inspect_gen=inspect_gen+1` 作废旧检测链，`inspect_done=true`；新增 per-file `runtime.reset_original=true`，`run_inspect()` 看到即直接保持完成状态；`file-loaded`（新文件）清 `reset_original=false`，手动 `inspect` 消息也先清该标记，从而换文件或手动重检仍恢复自动检测/预设 |
+| 单测 | 新增 T45e 4 条：首次自动套用 → `reset` 立即清掉 `PrimaryColour/OutlineColour` 覆盖 → `flush_timers()` 后仍保持原样 → `file-loaded` 换文件后自动预设恢复；总 **529 条全绿** |
+| 真机 preset-a-reset | 在原有 preset-a（外挂彩色 fixture）自动套用后发送 `script-message reset`：0.5s 后 `sub-ass-style-overrides` 中 `PrimaryColour/OutlineColour` 为空；再等待 1.6s（超过 `inspect_delay=1.2s`）仍为空；截图字幕带回到原黄色（yellow=1840、white=0） |
+| 门禁 | 语法 42 文件 FAIL 0；单测 **529**；conf 52 项 PASS；E2E 15 组 5a–5o **374 条 PASS / 0 FAIL**（生产整合包预计 381） |
+
+### 26.7 补：选字体不生效 / 自动预设行距比恢复原样后套预设大
+
+用户报障 + 截图：选 `Noto Sans CJK SC` 后对白字体没有变化，套用预设样式后字体才变；首次自动套用预设的上下间距很大，点「恢复默认」再手动「套用预设样式」间距就正常。
+
+| 项 | 根因与修复（源码 + 真机实证） |
+| --- | --- |
+| Bug 1：选字体不生效 | ① `apply_all` 只用 `sub-font` 属性前后是否变化判定 `font_changed`；生产 `mpv.conf` 默认 `sub-font=Noto Sans CJK SC`，再选同一字体时属性不变，但样式表新增 `Dial-CN.FontName=...`，两跳重建未排队，FontName 只在解码器 init 生效 → 选字体看起来没反应。修复：`apply_style_channel` 返回 `FontName=` 覆盖签名是否变化，`apply_all` 把它并入 `font_changed`。② 顺带发现 `schedule_font_rebuild` 第二跳用 `mp.get_property_native('sub-ass-override')` 读 choice，mpv 对 `yes` 返回布尔 `true`，与字符串 `'yes'` 比较恒假，override 会卡在 `yes` 回不到 `scale`；现在统一用 `mp.get_property()` 读 choice（`apply_all` 的 `t_now/o_now` 同样修正）。 |
+| Bug 2：自动预设行距大 | 单轨双语默认走 `single_style` 显式 `MarginV` 堆叠（`CN.MarginV=62`），把两行强制拉开；而「恢复默认」后 `single_style.released=true` 不再写 `MarginV`，手动套预设只改配色/字体，于是保留字幕组原生布局（libass 碰撞紧贴）。修复：`ass_note_text` 根据当前对白实际行顺序置 `runtime.single_natural_order`——首行日文/英文、末行中文时（日文事件在前），libass 原生碰撞已能把中文顶到日文上方并保持紧贴间距，`single_language_style_entries` 不再输出 `MarginV`（仍写 `JP.Fontsize` 缩小与 `Outline` 封顶）；中文事件在前才保留显式 `MarginV` 防止碰撞换序。另修复 `reapply_ass_track` 首次收到 `sub-ass-extradata` 直接 return 的漏应用。 |
+| 单测 | 新增 5 条：`t64-natural-order-keeps-native-margins`、`t64-cn-first-keeps-explicit-margins`、`t64-layered-native-keeps-original-geometry`、`t68-same-subfont-still-queues-rebuild`、`t68-same-subfont-rebuild-returns-scale`；总 **529 条全绿** |
+| 真机 5o | 新增 `font` 轮运行时选 Noto（`--sub-font` 基线同名）断言两跳重建 `saw_yes=true final=scale`；新增 `natural` 轮（日文事件在前夹具）断言无 `Dial-CN.MarginV`/`Dial-JP.MarginV`、`JP.Fontsize=53`、`Outline=3`、中文在上且 gap=8px；新增 `layered` 轮（CN Layer=1 / JP Layer=0 夹具）断言无 `Dial-CN.MarginV`/`Dial-JP.MarginV`/`Dial-JP.Fontsize`、白字分带中文在上紧贴；E2E 15 组 5a–5o **374 条 PASS / 0 FAIL** |
+
+### 26.8 补：分层事件（CN Layer=1 / JP Layer=0）导致自动预设间距仍偏大
+
+实际用户片源（`简日双语` 内封 ASS）事件为 `Dialogue: 1,...,Dial-CN` 与 `Dialogue: 0,...,Dial-JP`，libass 对不同 Layer 不做碰撞重排，原版靠 Style 自带 `MarginV`（CN50 / JP10）紧贴。旧 `single_natural_order` 只看 `sub-text` 首行语言，而该片源 `sub-text` 首行是中文，未命中，仍然写 `Dial-CN.MarginV=62` + `Dial-JP.Fontsize=44` 把间距拉大；「恢复原版后再手动套预设」只是因为 `single_style.released=true` 不再写布局覆盖。
+
+修复：`ass_note_text` 解析 `sub-text/ass-full` 的 `Dialogue:` 层号与 Style，CN 层集合与 JP/EN 层集合不相交时置 `runtime.single_layered_native=true`，`single_language_style_entries` 跳过所有 `MarginV` 与 `Dial-JP.Fontsize`，仅保留 `Outline > 3 → 3` 封顶；单测 `t64-layered-native-keeps-original-geometry`；真机 `layered` 轮 `white_bands=2 cn=323..338 jp=344..353 gap=5` PASS。
+
+### 26.9 v1.0.21：双语行距预设可选择并持久生效
+
+用户希望把「此前的上下间距」（显式叠层 `MarginV` + 缩小日文）保留为可选预设，选择后之后自动套用都按它执行。设计：
+
+| 项 | 实现 |
+| --- | --- |
+| 数据模型 | `preset.single_spacing`：`native`（默认，原版紧贴）/ `legacy`（旧版宽松）；保存在 `uosc-subtitle-style-preset.json`，`load_preset` 仅接受这两个值（旧缓存缺字段保持 `native`）；`preset-reset` 恢复 `native` |
+| 应用逻辑 | `single_language_style_entries` 读取 `preset.single_spacing`：`legacy` 时无视 `single_layered_native` 与 `single_natural_order`，照常写显式叠层（夹具 78/52/描边3 → `CN.MarginV=62` / `JP.Fontsize=44` / `Outlines=3`）；`native` 时沿用 v1.0.20 分层/自然贴紧 |
+| 菜单/消息 | 「预设样式」区新增两项可选预设「双语行距预设：原版紧贴 / 旧版宽松」；`single-spacing native|legacy` 立即保存、重新 `apply_all` 并刷新菜单；API 快照补 `preset.single_spacing`，白名单新增 `single-spacing`（31 个入口） |
+| 单测 | 新增 4 条：`t64-layered-legacy-preset-stacks-spacing`、`t64-layered-legacy-preset-persisted`、`t64-spacing-preset-native-clears-stack`、`t64-legacy-spacing-preset-reloaded`（模拟重启读取缓存）；总 **529 条全绿** |
+| 真机 5o | `layered` 轮新增「选择旧版预设立即写 `CN.MarginV`/`JP.Fontsize=44`」与「`preset.json` 已保存 `single_spacing=legacy`」两条断言；E2E 15 组 **374 条 PASS / 0 FAIL** |
+
+
+### 26.10 v1.0.22：流媒体首句双语中字丢失（样式表写入门）
+
+用户报障：torrserver 流播放 CR WEB-DL（内封「简日双语」单轨，CN+JP 同轨、CN 高 Layer 在上），初次打开视频转预设样式时**第一句双语的中字丢失**（只剩日文），seek 回去重播才恢复；本地文件从未复现。
+
+| 项 | 内容 |
+| --- | --- |
+| 根因（真机实证） | 第一句双语显示期间（pt≈3.4–6.9），双语识别 / `preserve_bilingual_now` / 预设套用链写 `sub-ass-style-overrides` → 字幕解码器重建；**流上已消费的字幕包无法从 demuxer 队列重读**（内封字幕不支持向后 demux），重建后新解码器拿不到该包 → 首句中字整句丢失，seek 重新 demux 才恢复。本地文件播放中包仍可重读，历届 E2E 因此从未复现。补充实验：**暂停中本地文件**写列表同样丢当前句（重建后渲染层立即清空，重读要等恢复播放 demux） |
+| 复现方法学 | 本地夹具此前永远复现不了：① 单 Cluster 夹具里 mpv 重建后按 Cluster 粒度重读包，所有包永远可重取 → 改为按 2s 切多 Cluster、字幕块归入其时间码所在簇（块时间码为**簇内相对值**，Matroska 规范）；② 差分带检测不能用白芯阈值（彩色黄字 RGB>225 看不见）→ 改字幕层 vs 视频层差分；③ **多 Cluster 夹具的簇内块序必须字幕块先于视频帧**（与单簇分支既有约定一致），否则 `--pause=yes` / 起播 ~2s 内 demuxer 读不到字幕块、`sub-text` 恒空，探针断言全面失真（v1.0.22 开发期间 39 项 E2E 假失败的根因之一） |
+| 门禁设计 | **仅流媒体**（URL 网络协议头或 `demuxer-via-network`；`av://lavfi:` 等本地合成源不算流——误判曾让 E2E preset/pos/probe 组 26 项写入被错误挂起）：句中（`sub-text` / `secondary-sub-text` 非空且 `playback-time ≥ 0`）写入挂起 `runtime.style_list_pending`；0.25s 周期轮询，句间空档（`busy()==false`）落盘；连续对白 20 tick（5s）兜底；**暂停不计龄**（暂停中落盘清空画面字幕）；挂起值经 `style_list_current()` 作为「当前应生效列表」供后写者合并，防止互相冲掉；加载链（`playback-time < 0`，解码器 init 必须读到）与 `end-file` 清场强制直写。本地文件一律立即写，行为与 v1.0.21 完全一致，E2E 374 项契约零回退 |
+| 实现 | 三个写入点全部改走 `runtime.style_list_write`（`apply_style_channel` / `preserve_bilingual_now` / end-file），状态与函数挂既有 `runtime` 表（主 chunk 顶满 LuaJIT 200 局部量上限，**不得新增顶层 local**——开发期间两次踩坑：`local style_list_gate`、`local function gate_log` 都直接炸加载）；`SUBSTYLE_GATE_DEBUG=1` 输出 `[SLG]` WRITE/DEFER/FLUSH 时序 |
+| 单测 | `stylegate-*` 9 条：句中挂起 / 空档落盘+轮询停止 / 次轨句中挂起 / 19 tick 仍挂起、20 tick 兜底 / 暂停不计龄、恢复后兜底 / 加载链直写 / end-file 强制剥托管键 / **本地文件句中立即写**；总 **540 条全绿** |
+| 真机验证 | torrserver 真实流：首句双语全程 `sub="会合\…"`，差分直方图 **CN 950–990 与 JP 1000–1070 双带全程在场**；两次句中写入 `DEFER`（pt 3.37/3.47），落盘移至句间空档（pt 6.92 `FLUSH(gap)`，`sub=""`）；seek 回看正常。E2E 15 组 **374 条 PASS / 0 FAIL** |
+
+### 26.11 v1.0.23：第一句双语没有套上预设样式（套用类写入「立即生效 + 回退找回」）
+
+v1.0.22 写入门的遗留代价：自动预设的检测（像素采样）必须等第一句显示后才能跑，写入落在句中只能挂起到空档 → 第一句永远保持原样式（用户报障「没有应用上第一句」：报告 OSD 显示已套用、渲染未变，描边 `#4A4243` ≠ 预设 `#000000`）。
+
+| 项 | 内容 |
+| --- | --- |
+| 物理约束 | 流上句中换样式只有一条路：立即写（触发重建丢包）→ **seek 重 demux** 把已消费包重新投递给新解码器——用户原始报障「seek 回去就有了」即此机制；seek 目标点在 demuxer 回退缓存（默认 50MiB）内，不触发网络重缓冲 |
+| 回退目标 | `sub-text/ass-full` 的 Dialogue 行解析当前句**所有事件的最早起始时间 −0.1s**。⚠ 真机教训：用 `sub-start`+0.05 只找回日文、中字仍丢——单轨双语是 CN/JP 两个事件、起始可差零点几秒，目标落在某包之后且关键帧夹在中间时该包不会被重投；目标早于最早包则关键帧重读必然覆盖全部字幕包。ass-full 解析失败退回 `sub-start−0.3` |
+| 适用范围 | `runtime.style_list_apply_eager` 标记的「套用类」写入：`apply_preset`（自动检测 / 手动按键共用）、`set_font/size/bold/color/outline/outline_color`、`single-spacing`、`toggle-all`、`ass-fontsize-toggle`、`ass-pos-shift-toggle`。条件：流媒体 ∧ 句中（busy）∧ 句龄 ≤2s ∧ 未暂停；其余回落 `style_list_write` 原路径（本地立即 / 流上挂起）。暂停中不做 eager——seek 后字幕包不解码，画面字幕会消失 |
+| 单测 | `stylegate-eager-*` 4 条：流上句中立即写 + seek 到解析目标（3.36−0.1=3.26）/ 句龄 >2s 回落挂起且不 seek / 本地立即写不 seek / 空档立即写不 seek；总 **547 条全绿** |
+| 真机验证 | torrserver 流：EAGER-WRITE pt=3.44 → REDISPLAY-SEEK target=3.26（ass-full 解析 CN 3.36 / JP 3.44 取最早）→ 整句找回 `sub="待ち合わせ\n会合"`，CN 带（960–990 桶 ~1000px）与 JP 带（1000–1070）全程在场，seek 回看正常 |
+| 可见代价 | 套用瞬间播放位置回跳句龄（≤2s，一般 ~1.2s），音视频从句首重放一次 |

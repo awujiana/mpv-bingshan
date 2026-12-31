@@ -43,6 +43,11 @@ local function str(name)
     return mp.get_property(name)
 end
 
+-- v1.0.18：字体不切 force，override 应保持启动基线（次轨为 mpv 默认 strip，
+-- 主轨随整合包/命令行配置）。在任何样式动作前采样，断言与采样值逐一比对。
+local main_override_base = str('sub-ass-override')
+local sec_override_base = str('secondary-sub-ass-override')
+
 local function after(sec, fn)
     mp.add_timeout(sec, function() fn() end)
 end
@@ -110,32 +115,46 @@ step_sec_pos = function()
 end
 
 step_sec_font = function()
-    -- 模拟在字体选择器里点选（多词字体名走 vararg 拼接）
-    send('font', 'Noto', 'Serif', 'CJK', 'SC')
+    -- 模拟在字体选择器里点选（多词字体名走 vararg 拼接）。
+    -- 用系统自带字体：'Noto Serif CJK SC' 只在整合包 fonts/ 里存在，
+    -- 独立仓库测试环境（无 fonts 目录）解析不到它会回落同一张脸，
+    -- 像素判据就失效了（真机实测 sans-serif 回落 Arial，Noto Serif 同脸）。
+    send('font', 'Times', 'New', 'Roman')
     after(0.6, function()
-        record('sec-font-set', str('sub-font') == 'Noto Serif CJK SC',
+        record('sec-font-set', str('sub-font') == 'Times New Roman',
             'sub-font=' .. tostring(str('sub-font')))
-        -- 字体走 force ⇒ 次轨 override 变 force，主轨回基线 scale
-        record('sec-override-force', str('secondary-sub-ass-override') == 'force',
-            'secondary-sub-ass-override=' .. tostring(str('secondary-sub-ass-override')))
-        record('main-override-baseline', str('sub-ass-override') == 'scale',
-            'sub-ass-override=' .. tostring(str('sub-ass-override')))
+        -- v1.0.18：字体不再触发 force（sub-font-size 会压平多 Style 字号层级）。
+        -- 次轨 override 保持启动基线（strip/shadow 路径字体由 sub-font +
+        -- configure_ass 微扰落地），主轨也保持基线，两轨都绝不写 force。
+        record('sec-override-force', str('secondary-sub-ass-override') == sec_override_base,
+            'secondary-sub-ass-override=' .. tostring(str('secondary-sub-ass-override'))
+            .. ' (base=' .. tostring(sec_override_base) .. ')')
+        record('main-override-baseline', str('sub-ass-override') == main_override_base,
+            'sub-ass-override=' .. tostring(str('sub-ass-override'))
+            .. ' (base=' .. tostring(main_override_base) .. ')')
         -- v1.0.6：style_override_all=yes 时字体**必须**写进共享样式表，
         -- 否则带 \pos 的 explicit ASS 事件（顶部字幕 / signs）根本不会换字体
-        -- （force 的选择性覆盖只作用于 !explicit 事件）。
+        -- （force 的选择性覆盖只作用于 !explicit 事件；scale/yes 真实轨的
+        -- FontName 仅在解码器重建时生效，见脚本 schedule_font_rebuild）。
         local v = mp.get_property_native('sub-ass-style-overrides') or {}
         local font_entry
         for _, e in ipairs(v) do
             if e:match('^FontName=') then font_entry = e end
         end
         record('font-in-shared-list-for-pos-signs',
-            font_entry == 'FontName=Noto Serif CJK SC',
+            font_entry == 'FontName=Times New Roman',
             'list=[' .. table.concat(v, ' | ') .. ']')
-        -- 分轨字体的视觉判据要求「纯 force」模式：关掉全样式覆盖后，
-        -- 主轨回到 scale 基线、次轨仍由 force 改字体，主带像素才应保持不变。
-        -- 这也是 toggle-all 开关的真机回归（开启=覆盖 \pos 但主/次同变，关闭=严格分轨）。
+        -- 分轨字体的视觉判据：关掉全样式覆盖后，次带像素保持新字体
+        -- （strip/shadow 路径的 sub-font 已在 configure_ass 重烘时落地）、
+        -- 主带像素保持基线。这也是 toggle-all 开关的真机回归
+        -- （开启=覆盖 \pos 但主/次同变，关闭=严格分轨）。
         send('toggle-all')
-        after(0.9, function()
+        -- 列表清空本身会触发一次解码器重建（样式表任一取值变化 =
+        -- UPDATE_SUB_HARD），外挂字幕的重建要重新 preload，真机实测 ~2s：
+        -- 次字幕在重建窗口内会短暂消失，重建完成后 shadow_track 按当前
+        -- sub-font 重新烘焙（次带保持新字体、主带回到基线）。等 3s 再截图，
+        -- 确保落在重建完成之后。
+        after(3.0, function()
             local v2 = mp.get_property_native('sub-ass-style-overrides') or {}
             local still = false
             for _, e in ipairs(v2) do
@@ -209,7 +228,7 @@ step_state = function()
     if f then f:close() end
     local ok = content ~= nil and content:find('"sec"', 1, true) ~= nil
         and content:find('"target"', 1, true) ~= nil
-        and content:find('Noto Serif CJK SC', 1, true) ~= nil
+        and content:find('Times New Roman', 1, true) ~= nil
         and content:find('outline', 1, true) ~= nil
     record('state-file-written', ok, content or '(nil)')
     step_reset()

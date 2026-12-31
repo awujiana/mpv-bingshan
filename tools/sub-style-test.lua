@@ -144,9 +144,12 @@ local FONT_CACHE_PATH = 'C:/fake-config/uosc-subtitle-style-fonts.json'
 local function fresh_script_env()
     env.props, env.commands, env.showtexts, env.showtext_durs = {}, {}, {}, {}
     env.messages, env.events, env.timers = {}, {}, {}
+    env.timer_durs = {}        -- add_timeout 的延迟参数（报告时长断言用）
+    env.overlay = nil          -- create_osd_overlay 桩（左上角报告断言用）
     env.script_messages = {}   -- command_native 的 script-message-to（对外 API 回复/转发）
     env.observers = {}
     env.opt_overrides, env.vfs, env.raw_shots = {}, {}, {}
+    env.periodic_timers = {}   -- v1.0.22 add_periodic_timer 桩（写入门空档轮询）
 
     local mp_stub = {}
     function mp_stub.get_property(name) return env.props[name] end
@@ -184,7 +187,35 @@ local function fresh_script_env()
         env.observers = env.observers or {}
         env.observers[name] = fn
     end
-    function mp_stub.add_timeout(_, fn) env.timers[#env.timers + 1] = fn end
+    function mp_stub.add_timeout(delay, fn)
+        env.timers[#env.timers + 1] = fn
+        env.timer_durs[#env.timer_durs + 1] = delay
+    end
+    -- v1.0.22 样式表写入门的空档轮询桩：env.fire_periodic() 手动驱动 tick
+    function mp_stub.add_periodic_timer(interval, fn)
+        local t = { interval = interval, fn = fn, killed = false,
+            kill = function(self) self.killed = true end }
+        env.periodic_timers[#env.periodic_timers + 1] = t
+        return t
+    end
+    -- v1.0.17 左上角报告走独立 osd-overlay：桩记录 data/显示时长，
+    -- update 追加进 env.showtexts（沿用 last_showtext() 断言习惯），
+    -- env.overlay 保留最终状态供「微扰不清报告」断言。
+    function mp_stub.create_osd_overlay(kind)
+        local ov = {
+            kind = kind, data = '', res_x = 0, res_y = 0, display_ms = nil,
+            update_count = 0, removed = false,
+            update = function(self)
+                self.update_count = self.update_count + 1
+                self.removed = false
+                env.showtexts[#env.showtexts + 1] = self.data
+                env.showtext_durs[#env.showtext_durs + 1] = self.display_ms
+            end,
+            remove = function(self) self.removed = true end,
+        }
+        env.overlay = ov
+        return ov
+    end
     function mp_stub.unregister_event() end
     function mp_stub.command_native(t)
         if type(t) == 'table' and t[1] == 'script-message-to' then
@@ -403,14 +434,14 @@ local list = env.props['sub-ass-style-overrides'] or {}
 check('font-in-shared-list-for-pos-signs',
     #list == 1 and list[1] == 'FontName=Noto Serif CJK SC',
     table.concat(list, ' | '))
--- 字体 ⇒ 需要 force ⇒ 延迟一个 tick 后 override 变 force
+-- 字体 ⇒ v1.0.18 起不再触发 force（走样式表 FontName，字号层级保留）
 check('font-defers-force', env.props['sub-ass-override'] == 'scale')
 flush_timers()
-check('font-forces-after-flush', env.props['sub-ass-override'] == 'force',
+check('font-forces-after-flush', env.props['sub-ass-override'] == 'scale',
     tostring(env.props['sub-ass-override']))
 
--- T6b 分轨：主字幕设字体后，次字幕轨保持 scale 基线；
---    但列表（解码器级共享）里 FontName 会写入 —— 这是覆盖 \pos 字幕的代价，
+-- T6b 分轨：主字幕设字体后（v1.0.18 起不再 force），次字幕轨保持 scale 基线；
+--    列表（解码器级共享）里 FontName 仍写入 —— 这是覆盖 \pos 字幕的代价，
 --    用户可用菜单「顶部/定位字幕一并改样式」关掉回到纯分轨模式。
 set_tracks(true)
 env.props['sub-ass-override'] = 'scale'
@@ -419,7 +450,7 @@ env.props['sub-ass-style-overrides'] = {'Encoding=-1'}
 env.timers = {}
 env.messages['font']('Noto Sans CJK KR')
 flush_timers()
-check('font-main-force-only', env.props['sub-ass-override'] == 'force'
+check('font-main-force-only', env.props['sub-ass-override'] == 'scale'
     and env.props['secondary-sub-ass-override'] == 'strip',
     'main=' .. tostring(env.props['sub-ass-override'])
     .. ' sec=' .. tostring(env.props['secondary-sub-ass-override']))
@@ -584,23 +615,30 @@ check('state-restored-target-main-force', env.props['sub-ass-override'] == 'forc
 check('state-restored-sec-baseline', env.props['secondary-sub-ass-override'] == 'strip',
     tostring(env.props['secondary-sub-ass-override']))
 
--- T12 旧版扁平格式迁移
+-- T12（v1.0.18 移除）：旧版扁平格式迁移已随「无兼容政策」删除，
+-- 状态文件只认 version=2；旧格式走 corrupt 分支被忽略（T11b 覆盖）。
+
+-- T11b 状态文件格式不支持时忽略并重置（无兼容政策）
 local restore3 = fresh_script_env()
 set_tracks(true)
 env.props['secondary-sub-pos'] = 5      -- 模拟 mpv 配置里的次字幕位置
 env.vfs[STATE_PATH] = '{"pos":30,"scale":1.25,"sec_pos":0,"font":"Noto Sans CJK SC","size":40,"bold":true}'
 load_script()
 env.events['file-loaded']()
-check('legacy-main-pos', env.props['sub-pos'] == 30, tostring(env.props['sub-pos']))
-check('legacy-main-scale', env.props['sub-scale'] == 1.25)
--- 旧版状态里的 sec_pos（脚本硬编码默认值）不得覆盖 mpv 的配置值
-check('legacy-sec-pos-released', env.props['secondary-sub-pos'] == 5,
+-- 旧格式不再迁移：不读取任何旧字段，回落脚本基线 / mpv 当前值
+check('legacy-ignored-main-pos', env.props['sub-pos'] == nil,
+    tostring(env.props['sub-pos']))
+check('legacy-ignored-main-scale', env.props['sub-scale'] == 1,
+    tostring(env.props['sub-scale']))
+check('legacy-ignored-secondary-pos', env.props['secondary-sub-pos'] == 5,
     tostring(env.props['secondary-sub-pos']))
-check('legacy-main-font', env.props['sub-font'] == 'Noto Sans CJK SC')
-check('legacy-main-size', env.props['sub-font-size'] == 40)
-check('legacy-main-bold', env.props['sub-bold'] == 'yes')
+check('legacy-ignored-font', env.props['sub-font'] == nil,
+    tostring(env.props['sub-font']))
+check('legacy-ignored-size', env.props['sub-font-size'] == 38,
+    tostring(env.props['sub-font-size']))
 flush_timers()
-check('legacy-main-force', env.props['sub-ass-override'] == 'force')
+check('legacy-ignored-override', env.props['sub-ass-override'] == 'scale',
+    tostring(env.props['sub-ass-override']))
 
 -- T13 reset 清空两轨并回到主目标
 env.messages['target']('sec')
@@ -1046,10 +1084,20 @@ check('inspect-colored-preset-color', env.props['sub-color'] == '#FFFFFF',
     tostring(env.props['sub-color']))
 check('inspect-colored-preset-outline-color', env.props['sub-outline-color'] == '#000000',
     tostring(env.props['sub-outline-color']))
-check('inspect-colored-preset-outline-size', env.props['sub-outline-size'] == 2,
+-- v1.0.18：自动预设只改配色（样式表 PrimaryColour/OutlineColour），不写描边粗细、
+-- 不切 force（force 会压平多 Style 字号层级）。
+check('inspect-colored-preset-no-outline-size', env.props['sub-outline-size'] == nil,
     tostring(env.props['sub-outline-size']))
+check('inspect-colored-preset-writes-style-colors', (function()
+    local primary, outline = false, false
+    for _, v in ipairs(env.props['sub-ass-style-overrides'] or {}) do
+        if v == 'PrimaryColour=&H00FFFFFF' then primary = true end
+        if v == 'OutlineColour=&H00000000' then outline = true end
+    end
+    return primary and outline
+end)(), table.concat(env.props['sub-ass-style-overrides'] or {}, ' | '))
 flush_timers()
-check('inspect-colored-force-after-flush', env.props['sub-ass-override'] == 'force',
+check('inspect-colored-no-force-after-flush', env.props['sub-ass-override'] == 'scale',
     tostring(env.props['sub-ass-override']))
 check('inspect-report-applied-line', rpt:find('已套用预设样式', 1, true) ~= nil, rpt)
 restore16()
@@ -1113,6 +1161,14 @@ function api_state()
     local ok, v = pcall(jdec, env.props['user-data/uosc_subtitle_style/state'] or '{}')
     return ok and v or {}
 end
+-- v1.0.22 样式表写入门：手动驱动 add_periodic_timer 的空档轮询 tick
+function fire_periodic(n)
+    for _ = 1, n or 1 do
+        for _, t in ipairs(env.periodic_timers or {}) do
+            if not t.killed then t.fn() end
+        end
+    end
+end
 
 -- 默认（show_keep_original=no）：保持原样不弹 OSD；套用了预设仍照常显示
 with_env(function()
@@ -1172,9 +1228,15 @@ check('inspect-white-purple-applies', env.props['sub-color'] == '#FFFFFF',
     tostring(env.props['sub-color']))
 check('inspect-white-purple-outline-set', env.props['sub-outline-color'] == '#000000',
     tostring(env.props['sub-outline-color']))
-flush_timers()  -- override→force 是延迟切换，冲完计时器再断言
-check('inspect-white-purple-force', env.props['sub-ass-override'] == 'force',
+flush_timers()
+check('inspect-white-purple-no-force', env.props['sub-ass-override'] == 'scale',
     tostring(env.props['sub-ass-override']))
+check('inspect-white-purple-writes-style-outline', (function()
+    for _, v in ipairs(env.props['sub-ass-style-overrides'] or {}) do
+        if v == 'OutlineColour=&H00000000' then return true end
+    end
+    return false
+end)(), table.concat(env.props['sub-ass-style-overrides'] or {}, ' | '))
 local rpt_wp = last_showtext() or ''
 check('inspect-white-purple-report-outline', rpt_wp:find('描边 #481081', 1, true) ~= nil, rpt_wp)
 check('inspect-white-purple-applied-line', rpt_wp:find('已套用预设样式', 1, true) ~= nil, rpt_wp)
@@ -1225,8 +1287,18 @@ check('preset-cache-color-reloaded', env.props['sub-color'] == '#FF00FF',
     tostring(env.props['sub-color']))
 check('preset-cache-outline-color-reloaded', env.props['sub-outline-color'] == '#00FF00',
     tostring(env.props['sub-outline-color']))
+-- 这里的 outline=4 来自上一轮状态文件（用户在菜单显式设过描边粗细），
+-- 不是自动预设写入（v1.0.18 自动预设只改配色）。
 check('preset-cache-outline-size-reloaded', env.props['sub-outline-size'] == 4,
     tostring(env.props['sub-outline-size']))
+check('preset-cache-style-colors-reloaded', (function()
+    local primary, outline = false, false
+    for _, v in ipairs(env.props['sub-ass-style-overrides'] or {}) do
+        if v == 'PrimaryColour=&H00FF00FF' then primary = true end
+        if v == 'OutlineColour=&H0000FF00' then outline = true end
+    end
+    return primary and outline
+end)(), table.concat(env.props['sub-ass-style-overrides'] or {}, ' | '))
 restore19b()
 restore19()
 
@@ -1343,7 +1415,9 @@ check('inspect-purple-px-outline-set', env.props['sub-outline-color'] == '#00000
     tostring(env.props['sub-outline-color']))
 restore21b()
 
--- T32 flash_tl：临时改 OSD 对齐，显示后必须还原（否则用户后续 OSD 全跑左上角）
+-- T32 flash_tl：v1.0.17 起走脚本私有 osd-overlay，**永不**临时改全局 osd-align-*
+-- （旧实现劫持对齐期间其它 show-text 消息也被画到左上角，互相堆叠）。
+-- 报告必须以 \an7 左上角锚点写进 overlay 数据。
 local restore22 = fresh_script_env()
 set_tracks(false)
 env.props['osd-align-x'] = 'center'
@@ -1354,11 +1428,14 @@ set_external_track('C:/fake-config/white3.ass')
 env.opt_overrides.show_keep_original = true
 load_script()
 env.messages['inspect']()
-check('flash-tl-moves-align',
-    env.props['osd-align-x'] == 'left' and env.props['osd-align-y'] == 'top',
+check('flash-tl-keeps-align',
+    env.props['osd-align-x'] == 'center' and env.props['osd-align-y'] == 'bottom',
     string.format('%s/%s', tostring(env.props['osd-align-x']), tostring(env.props['osd-align-y'])))
+check('flash-tl-goes-to-overlay', env.overlay ~= nil
+    and (env.overlay.data or ''):find('\\an7', 1, true) ~= nil,
+    env.overlay and env.overlay.data or 'nil')
 flush_timers()
-check('flash-tl-restores-align',
+check('flash-tl-still-keeps-align',
     env.props['osd-align-x'] == 'center' and env.props['osd-align-y'] == 'bottom',
     string.format('%s/%s', tostring(env.props['osd-align-x']), tostring(env.props['osd-align-y'])))
 restore22()
@@ -1493,7 +1570,8 @@ check('pos-min-gap-configurable', env.props['secondary-sub-pos'] == 60,
 restore26()
 
 --------------------------------------------------------------------
--- T37 报告时长可配（report_ms）：show-text 第三参数跟随配置
+-- T37 报告时长可配（report_ms）：v1.0.17 报告改走 osd-overlay，
+--     显示时长 = 移除定时器延迟，必须跟随配置。
 --------------------------------------------------------------------
 local restore27 = fresh_script_env()
 set_tracks(false)
@@ -1504,8 +1582,12 @@ env.vfs['C:/fake-config/white4.ass'] = make_ass('&H00FFFFFF', '&H00000000')
 set_external_track('C:/fake-config/white4.ass')
 load_script()
 env.messages['inspect']()
-local last_dur = env.showtext_durs[#env.showtext_durs]
-check('report-ms-configurable', last_dur == 1234, tostring(last_dur))
+local last_dur = env.timer_durs[#env.timer_durs]
+check('report-ms-configurable', last_dur ~= nil and math.abs(last_dur - 1234 / 1000) < 1e-9,
+    tostring(last_dur))
+check('report-shown-via-overlay', env.overlay ~= nil
+    and (env.overlay.data or ''):find('保持原样', 1, true) ~= nil,
+    env.overlay and env.overlay.data or 'nil')
 restore27()
 
 --------------------------------------------------------------------
@@ -1769,6 +1851,44 @@ env.messages['inspect']()            -- 手动重检：重置 done → 文件仍
 check('inspect-rec-manual-redetect', env.props['sub-color'] == '#FFFFFF', tostring(env.props['sub-color']))
 restore38()
 
+-- T45e 恢复默认：当前文件必须保持原样，不能 1.2s 后又自动检回黑白预设；
+-- 换文件后自动预设恢复正常（用户反馈：点恢复默认仍被强制转黑白）。
+-- 放进独立函数帧，避免主 chunk 超过 200 local 上限。
+do
+(function()
+    local restore38b = fresh_script_env()
+    set_tracks(false)
+    env.vfs['C:/fake-config/reset-colored.ass'] = make_ass('&H0000FFFF', '&H00FF0000')
+    set_external_track('C:/fake-config/reset-colored.ass')
+    env.props['sub-text'] = '对白'
+    env.props['sub-ass-override'] = 'scale'
+    load_script()
+    env.events['file-loaded']()
+    flush_timers()
+    local function has_override38b(prefix)
+        for _, v in ipairs(env.props['sub-ass-style-overrides'] or {}) do
+            if v:sub(1, #prefix) == prefix then return true end
+        end
+        return false
+    end
+    check('t45e-auto-preset-first', has_override38b('PrimaryColour='),
+        table.concat(env.props['sub-ass-style-overrides'] or {}, ' | '))
+    env.messages['reset']()
+    check('t45e-reset-clears-immediately', not has_override38b('PrimaryColour=')
+        and not has_override38b('OutlineColour='),
+        table.concat(env.props['sub-ass-style-overrides'] or {}, ' | '))
+    flush_timers()
+    check('t45e-reset-current-file-stays-original', not has_override38b('PrimaryColour=')
+        and not has_override38b('OutlineColour='),
+        table.concat(env.props['sub-ass-style-overrides'] or {}, ' | '))
+    env.events['file-loaded']()
+    flush_timers()
+    check('t45e-next-file-auto-preset-resumes', has_override38b('PrimaryColour='),
+        table.concat(env.props['sub-ass-style-overrides'] or {}, ' | '))
+    restore38b()
+end)()
+end
+
 -- T45d 观察器门(inspect_armed)：首检(inspect_delay)跑过前，对白出现也不提前检测
 --       （守住「先看到原字幕、再转黑白」时序，回归：观察器曾抢在 inspect_delay 前触发）
 local restore39 = fresh_script_env()
@@ -1831,8 +1951,9 @@ check('t46-thin-outline-accent-shown', rpt46:find('饱和 #ED74CF', 1, true) ~= 
 -- 粉描边占比 <2% 仍判彩色 → 套用预设(白/黑)
 check('t46-thin-outline-colored-applies', env.props['sub-color'] == '#FFFFFF',
     tostring(env.props['sub-color']))
-flush_timers()   -- override 切到 force 走 rebuild_delay 延迟，冲计时器后生效
-check('t46-thin-outline-force', env.props['sub-ass-override'] == 'force',
+flush_timers()
+-- v1.0.18：自动预设不切 force（保持 scale，字号层级保留）
+check('t46-thin-outline-no-force', env.props['sub-ass-override'] == 'scale',
     tostring(env.props['sub-ass-override']))
 restore46()
 
@@ -1906,14 +2027,13 @@ env.raw_shots = {
     }),
     video = synth_frame(GRAY_ROWS),
 }
-for _ = 1, 8 do                      -- 共享通道立即写；override 延迟重建才切 force
-    if env.props['sub-ass-override'] == 'force' then break end
+for _ = 1, 8 do                      -- 共享通道立即写；override 不切 force
     if #env.timers == 0 then break end
     flush_timers()
 end
 check('t47-after-seek-applied', env.props['sub-color'] == '#FFFFFF',
     tostring(env.props['sub-color']))
-check('t47-after-seek-force', env.props['sub-ass-override'] == 'force',
+check('t47-after-seek-no-force', env.props['sub-ass-override'] == 'scale',
     tostring(env.props['sub-ass-override']))
 restore47()
 
@@ -1986,10 +2106,13 @@ check('t48-margin-y-is-integer', margin48 == math.floor(margin48),
 local has_nudge48 = false
 for _, t in ipairs(env.showtexts) do if t == ' ' then has_nudge48 = true end end
 check('t48-nudge-reconfigure-for-margin', has_nudge48)
-local last48 = env.showtexts[#env.showtexts] or ''
-check('t48-report-restored-after-osd-nudge',
-    last48:find('内封字幕', 1, true) ~= nil and last48:find('主色', 1, true) ~= nil,
-    last48:gsub('\n', ' / '))
+-- v1.0.17：报告走独立 osd-overlay，空白微扰（show-text ' '）清不到它，
+-- 无需补发：微扰之后 overlay 里仍是完整报告内容。
+local ov48 = env.overlay or {}
+check('t48-report-survives-osd-nudge',
+    (ov48.data or ''):find('内封字幕', 1, true) ~= nil
+        and (ov48.data or ''):find('主色', 1, true) ~= nil,
+    (ov48.data or 'nil'):gsub('\\N', ' / '))
 
 -- T49 开关 / 手动让位 / 复位 / 切文件：都必须还原共享的 sub-margin-y
 local restore49 = bars_env(12, 12, 128)
@@ -2920,10 +3043,13 @@ local on_text = report_texts()
 check('t57-report-on-shows-top-left',
     on_text:find('主色 #FFFF00', 1, true) ~= nil
     and on_text:find('已套用预设样式', 1, true) ~= nil, on_text:sub(1, 200))
-check('t57-report-on-sets-osd-align',
-    env.props['osd-align-x'] == 'left' and env.props['osd-align-y'] == 'top',
-    string.format('%s/%s', tostring(env.props['osd-align-x']),
-        tostring(env.props['osd-align-y'])))
+check('t57-report-on-overlay-keeps-align',
+    env.props['osd-align-x'] == 'center' and env.props['osd-align-y'] == 'bottom'
+        and env.overlay ~= nil
+        and (env.overlay.data or ''):find('\\an7', 1, true) ~= nil,
+    string.format('%s/%s overlay=%s', tostring(env.props['osd-align-x']),
+        tostring(env.props['osd-align-y']),
+        env.overlay and tostring(env.overlay.data:sub(1, 24)) or 'nil'))
 check('t57-report-on-api-state', api57().runtime ~= nil
     and api57().runtime.show_report == true,
     tostring(api57().runtime and api57().runtime.show_report))
@@ -3248,7 +3374,7 @@ env.events['file-loaded']()
 flush_timers(); flush_timers()
 check('t59a-initial-colored-applies-preset',
     env.props['sub-color'] == '#FFFFFF'
-        and env.props['sub-ass-override'] == 'force',
+        and env.props['sub-ass-override'] == 'scale',
     string.format('color=%s override=%s', tostring(env.props['sub-color']),
         tostring(env.props['sub-ass-override'])))
 check('t59a-initial-report', report_count() >= 1, 'reports=' .. report_count())
@@ -3271,7 +3397,7 @@ check('t59a-switch-back-reinspects', report_count() >= 1,
     'reports=' .. report_count())
 check('t59a-switch-back-reapplies-preset',
     env.props['sub-color'] == '#FFFFFF'
-        and env.props['sub-ass-override'] == 'force',
+        and env.props['sub-ass-override'] == 'scale',
     string.format('color=%s override=%s', tostring(env.props['sub-color']),
         tostring(env.props['sub-ass-override'])))
 restore59[#restore59 + 1] = r59a
@@ -3524,6 +3650,1130 @@ check('t60-barfit-custom-limit',
 r60c()
 end
 run_t60()
+
+--------------------------------------------------------------------
+-- T61 中日双语字幕：不得把原有字号层级压平
+--   ① 双轨（中/日）内封 ASS：关闭共享 Fontsize/PlayResY，改用 mpv 原生
+--      sub-scale/secondary-sub-scale 缩小日语轨，并用 sub-pos 拉开两轨距离；
+--   ② 单轨 ASS 多 Style（中文/日文）：保留 ASS 原生字号，不再写 Fontsize；
+--   ③ 对白里同时出现假名与汉字时，也要识别为单轨双语并撤掉已写的样式覆盖。
+--------------------------------------------------------------------
+function run_t61()
+local ASS61 = table.concat({
+    '[Script Info]',
+    'ScriptType: v4.00+',
+    'PlayResX: 384',
+    'PlayResY: 288',
+    '',
+    '[V4+ Styles]',
+    'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour',
+    'Style: Default,Microsoft YaHei,21,&H00FFFFFF,&H000000FF',
+    'Style: Chinese,Microsoft YaHei,36,&H00FFFFFF,&H000000FF',
+    'Style: Japanese,MS Gothic,20,&H00FFFFFF,&H000000FF',
+    '',
+}, '\n')
+
+local function ov61(key)
+    for _, e in ipairs(env.props['sub-ass-style-overrides'] or {}) do
+        local v = e:match('^' .. key .. '=(.+)$')
+        if v then return tonumber(v) end
+    end
+    return nil
+end
+
+local function setup61(has_sec, titles)
+    local r = fresh_script_env()
+    set_tracks(has_sec)
+    env.props['sid'] = 1
+    env.props['secondary-sid'] = has_sec and 2 or nil
+    env.props['sub-pos'] = 100
+    env.props['secondary-sub-pos'] = 0
+    env.props['sub-scale'] = 1
+    env.props['secondary-sub-scale'] = 1
+    env.props['sub-font-size'] = 38
+    env.props['sub-ass-override'] = 'scale'
+    env.props['secondary-sub-ass-override'] = 'strip'
+    env.props['sub-ass-extradata'] = ASS61
+    env.props['sub-ass-style-overrides'] = nil
+    if has_sec then
+        env.props['track-list'] = {
+            {type = 'sub', id = 1, title = titles and titles[1] or 'chi'},
+            {type = 'sub', id = 2, title = titles and titles[2] or 'jpn'},
+        }
+    else
+        env.props['track-list'] = {{type = 'sub', id = 1}}
+    end
+    load_script()
+    env.events['file-loaded']()
+    return r
+end
+
+-- ① 中文轨道标题 + 日文轨道标题（非 ISO 语言码）也要识别；双轨用原生分轨缩放
+local r61a = setup61(true, {'简体中文', '日本語'})
+check('t61-dual-title-recognized-cn-pos', env.props['sub-pos'] == 75,
+    tostring(env.props['sub-pos']))
+check('t61-dual-title-recognized-jp-pos', env.props['secondary-sub-pos'] == 100,
+    tostring(env.props['secondary-sub-pos']))
+check('t61-dual-native-jp-scale', math.abs((env.props['secondary-sub-scale'] or 0) - 0.8) < 0.001,
+    tostring(env.props['secondary-sub-scale']))
+check('t61-dual-no-fontsize-flatten', ov61('Fontsize') == nil, tostring(ov61('Fontsize')))
+check('t61-dual-no-playres-shift', ov61('PlayResY') == nil, tostring(ov61('PlayResY')))
+r61a()
+
+-- ② 单轨 ASS 多 Style：即便用户改过位置，也不能把中文/日文样式压成同一字号
+local r61b = setup61(false)
+env.messages['pos']('75')
+check('t61-single-style-no-fontsize-flatten', ov61('Fontsize') == nil,
+    tostring(ov61('Fontsize')))
+check('t61-single-style-no-playres-shift', ov61('PlayResY') == nil,
+    tostring(ov61('PlayResY')))
+check('t61-single-style-manual-pos-kept', env.props['sub-pos'] == 75,
+    tostring(env.props['sub-pos']))
+r61b()
+
+-- ③ Style 名不含语言标记时，用「假名 + 汉字」的对白内容识别并撤回已写覆盖
+local ASS61_NEUTRAL = (ASS61:gsub('Style: Chinese,', 'Style: Top,'):gsub('Style: Japanese,', 'Style: Bottom,'))
+local r61c = fresh_script_env()
+set_tracks(false)
+env.props['sid'] = 1
+env.props['sub-pos'] = 100
+env.props['sub-scale'] = 1
+env.props['sub-font-size'] = 38
+env.props['sub-ass-override'] = 'scale'
+env.props['sub-ass-extradata'] = ASS61_NEUTRAL
+env.props['sub-ass-style-overrides'] = nil
+env.props['track-list'] = {{type = 'sub', id = 1}}
+load_script()
+env.events['file-loaded']()
+env.messages['pos']('75')
+check('t61-text-before-has-fontsize', ov61('Fontsize') ~= nil, tostring(ov61('Fontsize')))
+local observer61 = env.observers['sub-text']
+if observer61 then
+    observer61('sub-text', '「イメージ」はあるんだ\\N能够想象到 回转的景象')
+end
+check('t61-text-detected-clears-fontsize', ov61('Fontsize') == nil, tostring(ov61('Fontsize')))
+check('t61-text-detected-clears-playres', ov61('PlayResY') == nil, tostring(ov61('PlayResY')))
+check('t61-text-manual-pos-kept', env.props['sub-pos'] == 75, tostring(env.props['sub-pos']))
+r61c()
+end
+run_t61()
+
+--------------------------------------------------------------------
+-- T62+T63 淡入淡出事件（v1.0.17）：立即执行函数，避开主 chunk 200 局部变量上限
+--------------------------------------------------------------------
+do
+(function()
+--------------------------------------------------------------------
+-- T62 淡入淡出事件不采样（v1.0.17）：
+--   片头职员表常带 \fad(1000,200)，淡入中采样只会采到与背景混色的半透明
+--   像素（09.mkv 实证：白字黑边被混成 #728392，误判彩色并错套预设）。
+--   检测链必须跳过带 \fad/\fade 的事件，等干净对白再采样。
+--   夹具：淡入期间给「彩色帧」——若照旧采样就会套用预设（sub-color 变白）；
+--   随后干净对白给「白/黑帧」→ 保持原样并出报告，证明干净轮次确实采样了。
+--------------------------------------------------------------------
+local restore62 = fresh_script_env()
+set_tracks(false)
+env.props['sid'] = 1
+env.props['track-list'] = {{type = 'sub', id = 1}}   -- 内封：走像素采样
+env.opt_overrides['show_keep_original'] = true       -- 「保持原样」也弹报告，便于断言
+env.props['sub-text'] = ''                            -- 片头无对白
+local GRAY_ROWS62 = {
+    {GRAY, GRAY, GRAY, GRAY}, {GRAY, GRAY, GRAY, GRAY},
+    {GRAY, GRAY, GRAY, GRAY}, {GRAY, GRAY, GRAY, GRAY},
+}
+env.raw_shots = { subtitles = synth_frame(GRAY_ROWS62), video = synth_frame(GRAY_ROWS62) }
+load_script()
+env.events['file-loaded']()
+flush_timers()                       -- 首检：无对白 → 排重试
+-- 第一句出现的是 \fad 职员表；给彩色帧：修复前此刻采样 → 误判彩色 → 套预设
+env.props['sub-text'] = '本字幕由字幕社制作'
+env.props['sub-text-ass'] = '{\\fad(1000,200)}本字幕由字幕社制作'
+env.raw_shots = {
+    subtitles = synth_frame({
+        {YELLOW, GRAY, YELLOW, GRAY},
+        {GRAY, GRAY, GRAY, GRAY},
+        {BLACK, GRAY, YELLOW, GRAY},
+        {GRAY, GRAY, GRAY, GRAY},
+    }),
+    video = synth_frame(GRAY_ROWS62),
+}
+flush_timers()                       -- 重试 1：\fad → 跳过，不采样
+check('t62-fade-skip-1-no-sample', env.props['sub-color'] == nil,
+    tostring(env.props['sub-color']))
+flush_timers()                       -- 重试 2：仍 \fad → 跳过
+flush_timers()                       -- 重试 3：仍 \fad → 跳过（连跳已达上限 3）
+check('t62-fade-skip-3-no-sample', env.props['sub-color'] == nil,
+    tostring(env.props['sub-color']))
+check('t62-fade-skip-no-report', env.overlay == nil,
+    tostring(env.overlay and env.overlay.data))
+-- 职员表播完，第一句干净对白（白字黑边帧）出现
+env.props['sub-text'] = '正常对白'
+env.props['sub-text-ass'] = '正常对白'
+env.raw_shots = {
+    subtitles = synth_frame({
+        {WH, GRAY, WH, GRAY},
+        {GRAY, GRAY, GRAY, GRAY},
+        {BK, GRAY, WH, GRAY},
+        {GRAY, GRAY, GRAY, GRAY},
+    }),
+    video = synth_frame(GRAY_ROWS62),
+}
+flush_timers()                       -- 干净对白 → 采样 → 非彩色 → 保持原样
+check('t62-clean-dialogue-kept-original', env.props['sub-color'] == nil,
+    tostring(env.props['sub-color']))
+check('t62-clean-dialogue-reported',
+    env.overlay ~= nil and (env.overlay.data or ''):find('保持原样', 1, true) ~= nil,
+    env.overlay and env.overlay.data or 'nil')
+restore62()
+
+--------------------------------------------------------------------
+-- T63 连跳上限兜底（v1.0.17）：每句对白都带 \fad 的彩色字幕（部分字幕组
+--   给所有对白加淡入淡出）不能因跳过而永远检不出来——连续跳过 3 次
+--   之后必须照常采样，保住「彩色字幕自动转黑白」。
+--------------------------------------------------------------------
+local restore63 = fresh_script_env()
+set_tracks(false)
+env.props['sid'] = 1
+env.props['sub-text'] = '彩色对白'
+env.props['sub-text-ass'] = '{\\fad(300,300)}彩色对白'
+env.props['track-list'] = {{type = 'sub', id = 1}}
+env.raw_shots = {
+    subtitles = synth_frame({
+        {YELLOW, GRAY, YELLOW, GRAY},
+        {GRAY, GRAY, GRAY, GRAY},
+        {BLACK, GRAY, YELLOW, GRAY},
+        {GRAY, GRAY, GRAY, GRAY},
+    }),
+    video = synth_frame({
+        {GRAY, GRAY, GRAY, GRAY}, {GRAY, GRAY, GRAY, GRAY},
+        {GRAY, GRAY, GRAY, GRAY}, {GRAY, GRAY, GRAY, GRAY},
+    }),
+}
+load_script()
+env.events['file-loaded']()
+for _ = 1, 10 do
+    if #env.timers == 0 then break end
+    flush_timers()
+end
+-- 连跳 3 次后第 4 次照常采样：彩色 → 套用预设
+check('t63-fad-fallback-samples', env.props['sub-color'] == '#FFFFFF',
+    tostring(env.props['sub-color']))
+restore63()
+end)()
+end
+
+--------------------------------------------------------------------
+-- T64 单轨中日双语按 Style 排版（v1.0.18）：
+--   片源实例（Fool Night 02）：Dial-CN 78/MarginV50、Dial-JP 52/MarginV10，
+--   两行盒底间距不足导致重叠。只能定向覆盖底部对白 Style，不能写全局
+--   Fontsize/PlayResY，也不能动 Dial-CN-Top / OP / Sign 等非主对白样式。
+--------------------------------------------------------------------
+do
+(function()
+local STYLE_FORMAT = 'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding'
+local function style_line(name, size, alignment, margin_v, outline)
+    return string.format(
+        'Style: %s,TestFont,%s,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,%s,0,%d,10,10,%d,1',
+        name, size, outline or 2, alignment, margin_v)
+end
+local ASS64 = table.concat({
+    '[Script Info]', 'ScriptType: v4.00+', 'PlayResX: 1920', 'PlayResY: 1080',
+    '', '[V4+ Styles]', STYLE_FORMAT,
+    style_line('Default', 48, 2, 10),
+    style_line('Dial-CN', 78, 2, 50, 5),
+    style_line('Dial-JP', 52, 2, 10, 5),
+    style_line('Dial-CN-Top', 78, 8, 40),
+    style_line('OP-CN', 55, 2, 10),
+    style_line('OP-JP', 55, 8, 10),
+    style_line('Sign-JP', 60, 2, 20),
+    style_line('Vert-ED', 44, 4, 40),
+    '',
+}, '\n')
+
+local function override64(style_name, param)
+    local prefix = (param == '') and (style_name .. '=')
+        or (style_name .. '.' .. param .. '=')
+    for _, entry in ipairs(env.props['sub-ass-style-overrides'] or {}) do
+        if entry:sub(1, #prefix) == prefix then
+            local value = entry:sub(#prefix + 1)
+            return tonumber(value) or value
+        end
+    end
+    return nil
+end
+
+local function setup64(header, options, state, preset_content)
+    local restore = fresh_script_env()
+    if state then
+        env.vfs[STATE_PATH] = '{"version":2,"target":"main",'
+            .. '"main":{"pos":100,"scale":1,"font":"Noto Sans CJK SC"},'
+            .. '"sec":{"pos":0,"scale":1}}'
+    end
+    if preset_content then env.vfs[PRESET_PATH] = preset_content end
+    set_tracks(false)
+    env.props['sid'] = 1
+    env.props['track-list'] = {{type = 'sub', id = 1, title = '简日双语'}}
+    env.props['sub-pos'] = 100
+    env.props['sub-scale'] = 1
+    env.props['sub-font-size'] = 38
+    env.props['sub-ass-override'] = 'scale'
+    env.props['sub-ass-extradata'] = header or ASS64
+    env.props['sub-ass-style-overrides'] = {'Encoding=-1'}
+    for key, value in pairs(options or {}) do env.opt_overrides[key] = value end
+    load_script()
+    env.events['file-loaded']()
+    return restore
+end
+
+local restore64 = setup64(ASS64, nil, {
+    version = 2, target = 'main',
+    main = {pos = 100, scale = 1, font = 'Noto Sans CJK SC'},
+    sec = {pos = 0, scale = 1},
+})
+-- v1.0.18 用户二次调整：默认预设描边 2→3（特粗），主对白描边按 3 封顶
+-- （夹具原 5 压到 3），日文有效字号 ×0.85（52 → 44）；
+-- 行盒自适应 = 字号 + 2×实际描边 + max(2, floor(4%×字号))。
+local function stack_step64(size, outline)
+    return size + 2 * outline + math.max(2, math.floor(size * 0.04))
+end
+-- 夹具 Dial-CN/Dial-JP 原描边为 5，被压到 3；JP=round(52×0.85)=44。
+local want_cn_margin = math.ceil(10 + stack_step64(44, 3))
+check('t64-cn-margin-above-jp',
+    override64('Dial-CN', 'MarginV') ~= nil
+    and math.abs(override64('Dial-CN', 'MarginV') - want_cn_margin) < 0.01,
+    tostring(override64('Dial-CN', 'MarginV')))
+check('t64-jp-bottom-margin', override64('Dial-JP', 'MarginV') == 10,
+    tostring(override64('Dial-JP', 'MarginV')))
+check('t64-jp-size-tightened', override64('Dial-JP', 'Fontsize') == 44,
+    tostring(override64('Dial-JP', 'Fontsize')))
+check('t64-outline-capped-at-preset',
+    override64('Dial-CN', 'Outline') == 3
+    and override64('Dial-JP', 'Outline') == 3
+    and override64('Dial-EN', 'Outline') == nil,
+    table.concat(env.props['sub-ass-style-overrides'] or {}, ','))
+check('t64-no-global-fontsize', override64('Fontsize', '') == nil,
+    table.concat(env.props['sub-ass-style-overrides'] or {}, ','))
+check('t64-no-global-playres', override64('PlayResY', '') == nil,
+    table.concat(env.props['sub-ass-style-overrides'] or {}, ','))
+check('t64-top-and-op-untouched',
+    override64('Dial-CN-Top', 'MarginV') == nil
+    and override64('OP-CN', 'MarginV') == nil
+    and override64('OP-JP', 'MarginV') == nil
+    and override64('Sign-JP', 'MarginV') == nil
+    and override64('Dial-CN-Top', 'Outline') == nil
+    and override64('OP-CN', 'Outline') == nil
+    and override64('Sign-JP', 'Outline') == nil,
+    table.concat(env.props['sub-ass-style-overrides'] or {}, ','))
+check('t64-user-override-kept',
+    table.concat(env.props['sub-ass-style-overrides'] or {}, ','):find('Encoding=-1', 1, true) ~= nil,
+    table.concat(env.props['sub-ass-style-overrides'] or {}, ','))
+check('t64-font-only-cn-not-global-or-jp',
+    override64('FontName', '') == nil
+    and override64('Dial-CN', 'FontName') == 'Noto Sans CJK SC'
+    and override64('Dial-JP', 'FontName') == nil,
+    table.concat(env.props['sub-ass-style-overrides'] or {}, ','))
+
+-- 用户手动调位置后让出自动布局，删除本脚本的定向 MarginV。
+env.messages['pos']('75')
+check('t64-manual-pos-releases-layout',
+    override64('Dial-CN', 'MarginV') == nil
+    and override64('Dial-JP', 'MarginV') == nil,
+    table.concat(env.props['sub-ass-style-overrides'] or {}, ','))
+-- 新文件重新允许自动布局。
+env.events['file-loaded']()
+check('t64-file-loaded-restores-layout', override64('Dial-CN', 'MarginV') ~= nil,
+    tostring(override64('Dial-CN', 'MarginV')))
+env.events['end-file']()
+check('t64-end-file-clears-style-overrides',
+    override64('Dial-CN', 'MarginV') == nil
+    and override64('Dial-JP', 'MarginV') == nil
+    and override64('Dial-CN', 'Outline') == nil
+    and override64('Dial-JP', 'Outline') == nil
+    and override64('Dial-JP', 'Fontsize') == nil,
+    table.concat(env.props['sub-ass-style-overrides'] or {}, ','))
+restore64()
+
+-- JP 原字号大于 CN×0.8 时先限缩到 62.4，再按 0.85 取整为 53；
+-- MarginV 按缩小后的盒高计算。
+local ASS64_LARGE_JP = ASS64:gsub('(Style: Dial%-JP,TestFont,)52', '%180')
+local restore64b = setup64(ASS64_LARGE_JP)
+check('t64-jp-size-capped-by-ratio',
+    override64('Dial-JP', 'Fontsize') == 53,
+    tostring(override64('Dial-JP', 'Fontsize')))
+check('t64-cn-margin-uses-scaled-jp',
+    math.abs(override64('Dial-CN', 'MarginV')
+        - math.ceil(10 + stack_step64(53, 3))) < 0.01,
+    tostring(override64('Dial-CN', 'MarginV')))
+restore64b()
+
+-- 自适应行距：换个更小的下排字号（40→34），CN MarginV 自动跟着字号伸缩
+-- （不能写死像素或沿用固定比例）。
+local ASS64_SMALL_JP = ASS64:gsub('(Style: Dial%-JP,TestFont,)52', '%140')
+local restore64s = setup64(ASS64_SMALL_JP)
+-- 夹具 Dial-CN 原生 MarginV=50，是下限：日文缩到 34 时计算值 52 取 52。
+check('t64-adaptive-margin-follows-small-jp',
+    math.abs(override64('Dial-CN', 'MarginV')
+        - math.max(50, math.ceil(10 + stack_step64(34, 3)))) < 0.01,
+    tostring(override64('Dial-CN', 'MarginV')))
+restore64s()
+
+-- 日文事件在前：libass 原生碰撞已能把中文顶到日文上方，保留字幕组原生
+-- MarginV（不再强写 CN.MarginV 把行距拉大），但 JP 字号缩小与描边封顶继续生效。
+do
+(function()
+    local restore64n = setup64(ASS64)
+    fire_prop('sub-text', 'それじゃうちも1人追放するか\n那本公会也挑个人放逐掉吧')
+    check('t64-natural-order-keeps-native-margins',
+        override64('Dial-CN', 'MarginV') == nil
+        and override64('Dial-JP', 'MarginV') == nil
+        and override64('Dial-JP', 'Fontsize') == 44
+        and override64('Dial-CN', 'Outline') == 3,
+        table.concat(env.props['sub-ass-style-overrides'] or {}, ','))
+    restore64n()
+    -- 中文事件在前：仍走显式 MarginV 堆叠防止 libass 把日文顶到中文上方。
+    local restore64o = setup64(ASS64)
+    fire_prop('sub-text', '那本公会也挑个人放逐掉吧\nそれじゃうちも1人追放するか')
+    check('t64-cn-first-keeps-explicit-margins',
+        override64('Dial-CN', 'MarginV') ~= nil
+        and override64('Dial-JP', 'MarginV') == 10,
+        tostring(override64('Dial-CN', 'MarginV')))
+    restore64o()
+    -- 真实内封双语常把中文事件放更高 Layer（CN=1/JP=0）：libass 不做碰撞重排，
+    -- 原版 MarginV 已是紧贴排版，不得再写 MarginV / 缩小 JP 字号。
+    local restore64l = setup64(ASS64)
+    env.props['sub-text/ass-full'] =
+        'Dialogue: 1,0:00:00.00,9:59:59.00,Dial-CN,,0000,0000,0000,,中文对白\n'
+        .. 'Dialogue: 0,0:00:00.00,9:59:59.00,Dial-JP,,0000,0000,0000,,日本語の対白'
+    fire_prop('sub-text', '中文对白\n日本語の対白')
+    check('t64-layered-native-keeps-original-geometry',
+        override64('Dial-CN', 'MarginV') == nil
+        and override64('Dial-JP', 'MarginV') == nil
+        and override64('Dial-JP', 'Fontsize') == nil
+        and override64('Dial-CN', 'Outline') == 3,
+        table.concat(env.props['sub-ass-style-overrides'] or {}, ','))
+    -- v1.0.21：用户选择「旧版宽松」行距预设后，分层事件也走显式叠层，
+    -- 并保存到 preset.json 供后续自动套用。
+    env.messages['single-spacing']('legacy')
+    check('t64-layered-legacy-preset-stacks-spacing',
+        override64('Dial-CN', 'MarginV') == want_cn_margin
+        and override64('Dial-JP', 'MarginV') == 10
+        and override64('Dial-JP', 'Fontsize') == 44,
+        table.concat(env.props['sub-ass-style-overrides'] or {}, ','))
+    check('t64-layered-legacy-preset-persisted',
+        (env.vfs[PRESET_PATH] or ''):find('"single_spacing":"legacy"', 1, true) ~= nil,
+        env.vfs[PRESET_PATH])
+    local legacy_preset_cache = env.vfs[PRESET_PATH]
+    -- 选回原版紧贴：立即清掉显式叠层覆盖并保存。
+    env.messages['single-spacing']('native')
+    check('t64-spacing-preset-native-clears-stack',
+        override64('Dial-CN', 'MarginV') == nil
+        and override64('Dial-JP', 'MarginV') == nil
+        and override64('Dial-JP', 'Fontsize') == nil
+        and (env.vfs[PRESET_PATH] or ''):find('"single_spacing":"native"', 1, true) ~= nil,
+        table.concat(env.props['sub-ass-style-overrides'] or {}, ','))
+    restore64l()
+    -- 模拟重启读取已保存的旧版宽松预设：新进程第一次自动套用即采用它。
+    local restore64lr = setup64(ASS64, nil, nil, legacy_preset_cache)
+    env.props['sub-text/ass-full'] =
+        'Dialogue: 1,0:00:00.00,9:59:59.00,Dial-CN,,0000,0000,0000,,中文对白\n'
+        .. 'Dialogue: 0,0:00:00.00,9:59:59.00,Dial-JP,,0000,0000,0000,,日本語の対白'
+    fire_prop('sub-text', '中文对白\n日本語の対白')
+    check('t64-legacy-spacing-preset-reloaded',
+        override64('Dial-CN', 'MarginV') == want_cn_margin
+        and override64('Dial-JP', 'Fontsize') == 44,
+        table.concat(env.props['sub-ass-style-overrides'] or {}, ','))
+    restore64lr()
+end)()
+end
+
+-- 总开关关闭或无法识别语言 Style 时不写任何定向覆盖。
+local restore64c = setup64(ASS64, {dual_layout = false})
+check('t64-disabled-no-style-overrides', override64('Dial-CN', 'MarginV') == nil,
+    table.concat(env.props['sub-ass-style-overrides'] or {}, ','))
+restore64c()
+local ASS64_NEUTRAL = ASS64:gsub('Dial%-CN', 'Upper'):gsub('Dial%-JP', 'Lower')
+local restore64d = setup64(ASS64_NEUTRAL)
+check('t64-neutral-styles-untouched', override64('Upper', 'MarginV') == nil
+    and override64('Lower', 'MarginV') == nil,
+    table.concat(env.props['sub-ass-style-overrides'] or {}, ','))
+restore64d()
+end)()
+end
+
+--------------------------------------------------------------------
+-- T65 英语纳入下层（v1.0.18）：中文在上，英文/日文在下；
+--   同时存在时按「日文最下、英文居中、中文最上」堆叠，只有日文限字号。
+--------------------------------------------------------------------
+do
+(function()
+local function style65(name, size, margin_v)
+    return string.format(
+        'Style: %s,TestFont,%s,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,%d,1',
+        name, size, margin_v)
+end
+local FORMAT65 = 'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding'
+local ASS65 = table.concat({
+    '[Script Info]', 'PlayResX: 1920', 'PlayResY: 1080', '',
+    '[V4+ Styles]', FORMAT65,
+    style65('Default', 48, 10), style65('Dial-CN', 78, 50),
+    style65('Dial-EN', 58, 20), style65('Dial-JP', 52, 10), '',
+}, '\n')
+
+local function value65(style_name, param)
+    local prefix = style_name .. '.' .. param .. '='
+    for _, entry in ipairs(env.props['sub-ass-style-overrides'] or {}) do
+        if entry:sub(1, #prefix) == prefix then return tonumber(entry:sub(#prefix + 1)) end
+    end
+    return nil
+end
+
+local function setup65(header, has_secondary, languages)
+    local restore = fresh_script_env()
+    set_tracks(has_secondary)
+    env.props['sid'] = 1
+    env.props['secondary-sid'] = has_secondary and 2 or nil
+    env.props['track-list'] = has_secondary and {
+        {type = 'sub', id = 1, lang = languages[1]},
+        {type = 'sub', id = 2, lang = languages[2]},
+    } or {{type = 'sub', id = 1, title = '简英双语'}}
+    env.props['sub-pos'] = 100
+    env.props['secondary-sub-pos'] = 0
+    env.props['sub-scale'] = 1
+    env.props['secondary-sub-scale'] = 1
+    env.props['sub-font-size'] = 38
+    env.props['sub-ass-override'] = 'scale'
+    env.props['sub-ass-extradata'] = header
+    env.props['sub-ass-style-overrides'] = nil
+    load_script()
+    env.events['file-loaded']()
+    return restore
+end
+
+local ASS65_EN = ASS65:gsub('Style: Dial%-JP[^\n]*\n', '')
+local restore65a = setup65(ASS65_EN, false)
+check('t65-english-bottom-recognized', value65('Dial-EN', 'MarginV') == 20,
+    tostring(value65('Dial-EN', 'MarginV')))
+check('t65-cn-above-english',
+    value65('Dial-CN', 'MarginV')
+        == math.ceil(20 + (58 + 2 * 2 + math.max(2, math.floor(58 * 0.04)))),
+    tostring(value65('Dial-CN', 'MarginV')))
+check('t65-english-size-not-shrunk', value65('Dial-EN', 'Fontsize') == nil,
+    tostring(value65('Dial-EN', 'Fontsize')))
+restore65a()
+
+local restore65b = setup65(ASS65, false)
+local jp_margin = value65('Dial-JP', 'MarginV') or 0
+local en_margin = value65('Dial-EN', 'MarginV') or 0
+local cn_margin = value65('Dial-CN', 'MarginV') or 0
+check('t65-three-lines-bottom-to-top',
+    en_margin >= math.ceil(jp_margin + (44 + 2 * 2 + math.max(2, math.floor(44 * 0.04))))
+    and cn_margin >= math.ceil(en_margin + (58 + 2 * 2 + math.max(2, math.floor(58 * 0.04)))),
+    string.format('JP=%s EN=%s CN=%s', jp_margin, en_margin, cn_margin))
+check('t65-jp-tightened-in-three-lines', value65('Dial-JP', 'Fontsize') == 44,
+    tostring(value65('Dial-JP', 'Fontsize')))
+restore65b()
+
+local restore65c = setup65(ASS65, true, {'zh-Hans', 'eng'})
+check('t65-dual-cn-en-cn-above', env.props['sub-pos'] == 75,
+    tostring(env.props['sub-pos']))
+check('t65-dual-cn-en-english-bottom', env.props['secondary-sub-pos'] == 100,
+    tostring(env.props['secondary-sub-pos']))
+check('t65-dual-cn-en-native-scale', env.props['secondary-sub-scale'] == 1,
+    tostring(env.props['secondary-sub-scale']))
+restore65c()
+
+-- 行高总和超过 PlayResY 时不能为了拉开间距把中文推出画面；保持片源布局。
+local ASS65_IMPOSSIBLE = ASS65:gsub('(Style: Dial%-EN,TestFont,)58', '%11000')
+local restore65d = setup65(ASS65_IMPOSSIBLE, false)
+check('t65-impossible-stack-keeps-original', value65('Dial-CN', 'MarginV') == nil,
+    tostring(value65('Dial-CN', 'MarginV')))
+restore65d()
+end)()
+end
+
+--------------------------------------------------------------------
+-- T66 竖排(@)字体保向（v1.0.18）：Aegisub 的 @ 前缀字体 = 字形旋转 90°。
+--   用户报障：脚本的字体覆盖把 OP/ED 两侧竖排职员表压成横排。全局 FontName
+--   对 @ 样式必须改为逐 Style 写回 `Style.FontName=@新字体`，中文主对白
+--   Style 本身是 @ 字体时同样保前缀；竖排样式不参与上下分离的 MarginV。
+--------------------------------------------------------------------
+do
+(function()
+local STYLE_FORMAT66 = 'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding'
+local function style_line66(name, size, alignment, margin_v, font)
+    return string.format(
+        'Style: %s,%s,%s,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,%d,10,10,%d,1',
+        name, font or 'TestFont', size, alignment, margin_v)
+end
+local ASS66 = table.concat({
+    '[Script Info]', 'ScriptType: v4.00+', 'PlayResX: 1920', 'PlayResY: 1080',
+    '', '[V4+ Styles]', STYLE_FORMAT66,
+    style_line66('Default', 48, 2, 10),
+    style_line66('Dial-CN', 78, 2, 50),
+    style_line66('Dial-JP', 52, 2, 10),
+    style_line66('Vert-ED', 44, 4, 40, '@TestFont'),
+    '',
+}, '\n')
+
+local function override66(style_name, param)
+    local prefix = (param == '') and (style_name .. '=')
+        or (style_name .. '.' .. param .. '=')
+    for _, entry in ipairs(env.props['sub-ass-style-overrides'] or {}) do
+        if entry:sub(1, #prefix) == prefix then
+            local value = entry:sub(#prefix + 1)
+            return tonumber(value) or value
+        end
+    end
+    return nil
+end
+
+local function setup66(header, with_font)
+    local restore = fresh_script_env()
+    if with_font then
+        env.vfs[STATE_PATH] = '{"version":2,"target":"main",'
+            .. '"main":{"pos":100,"scale":1,"font":"Noto Sans CJK SC"},'
+            .. '"sec":{"pos":0,"scale":1}}'
+    end
+    set_tracks(false)
+    env.props['sid'] = 1
+    env.props['track-list'] = {{type = 'sub', id = 1, title = '简日双语'}}
+    env.props['sub-pos'] = 100
+    env.props['sub-scale'] = 1
+    env.props['sub-font-size'] = 38
+    env.props['sub-ass-override'] = 'scale'
+    env.props['sub-ass-extradata'] = header
+    env.props['sub-ass-style-overrides'] = {'Encoding=-1'}
+    load_script()
+    env.events['file-loaded']()
+    return restore
+end
+
+local function vertical_entry()
+    for _, entry in ipairs(env.props['sub-ass-style-overrides'] or {}) do
+        if entry:sub(1, #'Vert-ED.FontName=') == 'Vert-ED.FontName=' then
+            return entry:sub(#'Vert-ED.FontName=' + 1)
+        end
+    end
+    return nil
+end
+
+local restore66 = setup66(ASS66, true)
+-- T67（v1.0.18）：双语 + 用户字体不得切 force —— force 用 sub-font-size 统一
+-- 渲染对白，会把样式表 CN=78 / JP=52 的字号层级压平（用户实机报障实证）。
+check('t67-bilingual-no-force', env.props['sub-ass-override'] == 'scale',
+    tostring(env.props['sub-ass-override']))
+check('t66-vertical-font-keeps-at', vertical_entry() == '@Noto Sans CJK SC',
+    tostring(vertical_entry()))
+check('t66-cn-font-no-at', override66('Dial-CN', 'FontName') == 'Noto Sans CJK SC',
+    tostring(override66('Dial-CN', 'FontName')))
+check('t66-no-global-fontname', override66('FontName', '') == nil,
+    table.concat(env.props['sub-ass-style-overrides'] or {}, ','))
+check('t66-vertical-no-marginv', override66('Vert-ED', 'MarginV') == nil,
+    tostring(override66('Vert-ED', 'MarginV')))
+restore66()
+
+-- 中文主对白 Style 本身是 @ 竖排字体：定向覆盖同样要带 @ 前缀。
+local ASS66_VCN = ASS66:gsub('Style: Dial%-CN,TestFont,', 'Style: Dial-CN,@TestFont,')
+local restore66b = setup66(ASS66_VCN, true)
+check('t66-cn-vertical-font-keeps-at',
+    override66('Dial-CN', 'FontName') == '@Noto Sans CJK SC',
+    tostring(override66('Dial-CN', 'FontName')))
+restore66b()
+
+-- 没有用户字体时不写任何 FontName（含竖排样式）。
+local restore66c = setup66(ASS66)
+check('t66-no-font-no-entries', vertical_entry() == nil
+    and override66('Dial-CN', 'FontName') == nil,
+    table.concat(env.props['sub-ass-style-overrides'] or {}, ','))
+restore66c()
+
+-- T67b 非双语文件：字体/颜色不再触发 force（字号层级保留，v1.0.18 政策
+-- 扩展到全部文件）；显式字号仍走 force（回归保护）。
+local ASS66_NEUTRAL = ASS66:gsub('Dial%-CN', 'Upper'):gsub('Dial%-JP', 'Lower')
+local restore67 = setup66(ASS66_NEUTRAL, true)
+check('t67-nonbilingual-font-no-force', env.props['sub-ass-override'] == 'scale',
+    tostring(env.props['sub-ass-override']))
+restore67()
+local restore67b = fresh_script_env()
+env.vfs[STATE_PATH] = '{"version":2,"target":"main",'
+    .. '"main":{"pos":100,"scale":1,"size":40},"sec":{"pos":0,"scale":1}}'
+set_tracks(false)
+env.props['sid'] = 1
+env.props['track-list'] = {{type = 'sub', id = 1, title = '测试'}}
+env.props['sub-pos'] = 100
+env.props['sub-scale'] = 1
+env.props['sub-font-size'] = 38
+env.props['sub-ass-override'] = 'scale'
+env.props['sub-ass-extradata'] = ASS66
+load_script()
+env.events['file-loaded']()
+-- 显式字号/描边仍保留 force 能力（needs_force 含 size/outline）；其确切
+-- 切换时序属 v1.0.9 字号通道既有机制，由字号相关既有测试覆盖，此处不重复。
+restore67b()
+end)()
+end
+
+-- T68（v1.0.18）：字体不再切 force 后的分轨字体落地机制。
+-- scale/yes 基线渲染**真实 ASS 轨**：configure_ass 的选择性覆盖不含 FONT_NAME
+-- 位、样式表 FontName 只在解码器 init 时生效（ass_process_force_style）——
+-- 开启「顶部/定位字幕一并改样式」时用「中间值 → 回基线」两跳 override 变化补
+-- 一次 UPDATE_SUB_HARD 重建（绝不经过 force，最终回基线，另一轨不动）；
+-- strip 基线走 shadow_track（默认样式随 configure_ass 重烘），保持微扰零重建。
+do
+    -- Case A：次轨 strip 基线 ⇒ 微扰即可，不排两跳重建
+    local restore68 = fresh_script_env()
+    set_tracks(true)
+    env.props['sub-pos'] = 100
+    env.props['secondary-sub-pos'] = 0
+    env.props['sub-scale'] = 1
+    env.props['secondary-sub-scale'] = 1
+    env.props['sub-font'] = 'sans-serif'
+    env.props['sub-font-size'] = 38
+    env.props['sub-ass-override'] = 'scale'
+    env.props['secondary-sub-ass-override'] = 'strip'
+    load_script()
+    env.events['file-loaded']()
+    env.messages['target']('sec')
+    env.timers = {}
+    env.timer_durs = {}
+    env.messages['font']('Times New Roman')
+    check('t68-strip-baseline-no-rebuild', #env.timers == 0
+        and env.props['secondary-sub-ass-override'] == 'strip'
+        and env.props['sub-ass-override'] == 'scale',
+        'timers=' .. tostring(#env.timers)
+        .. ' sec=' .. tostring(env.props['secondary-sub-ass-override']))
+    restore68()
+
+    -- Case B：主轨 scale 基线 + override_all 开 ⇒ 两跳重建已排队
+    local restore68b = fresh_script_env()
+    set_tracks(true)
+    env.props['sub-pos'] = 100
+    env.props['secondary-sub-pos'] = 0
+    env.props['sub-scale'] = 1
+    env.props['secondary-sub-scale'] = 1
+    env.props['sub-font'] = 'sans-serif'
+    env.props['sub-font-size'] = 38
+    env.props['sub-ass-override'] = 'scale'
+    env.props['secondary-sub-ass-override'] = 'strip'
+    load_script()
+    env.events['file-loaded']()
+    env.timers = {}
+    env.timer_durs = {}
+    env.messages['font']('Times New Roman')
+    -- 字体不切 force：排队等待期间两轨 override 即时值都保持基线
+    check('t68-font-keeps-override-immediate',
+        env.props['sub-ass-override'] == 'scale'
+        and env.props['secondary-sub-ass-override'] == 'strip',
+        'main=' .. tostring(env.props['sub-ass-override'])
+        .. ' sec=' .. tostring(env.props['secondary-sub-ass-override']))
+    -- 两跳已排队：第一跳中间值（rebuild_delay），第二跳回基线（2 × rebuild_delay）
+    check('t68-rebuild-hop-queued', #env.timers == 2
+        and env.timer_durs[2] == env.timer_durs[1] * 2,
+        'timers=' .. tostring(#env.timers)
+        .. ' durs=' .. table.concat(env.timer_durs, ','))
+    local hop_intermediate, hop_restore = env.timers[1], env.timers[2]
+    hop_intermediate()
+    check('t68-intermediate-not-force',
+        env.props['sub-ass-override'] == 'yes'
+        and env.props['sub-ass-override'] ~= 'force',
+        tostring(env.props['sub-ass-override']))
+    hop_restore()
+    check('t68-override-restored-baseline',
+        env.props['sub-ass-override'] == 'scale',
+        tostring(env.props['sub-ass-override']))
+    check('t68-sec-override-untouched',
+        env.props['secondary-sub-ass-override'] == 'strip',
+        tostring(env.props['secondary-sub-ass-override']))
+    restore68b()
+
+    -- Case C：生产默认 sub-font 已经是 Noto Sans CJK SC，再选同一字体时
+    -- sub-font 属性不变，但样式表 FontName= 覆盖新增 ⇒ 仍必须排两跳重建。
+    do
+    (function()
+        local restore68c = fresh_script_env()
+        set_tracks(false)
+        env.props['sid'] = 1
+        env.props['sub-pos'] = 100
+        env.props['sub-scale'] = 1
+        env.props['sub-font'] = 'Noto Sans CJK SC'
+        env.props['sub-font-size'] = 38
+        env.props['sub-ass-override'] = 'scale'
+        env.props['sub-ass-extradata'] = ASS66
+        env.props['track-list'] = {{type = 'sub', id = 1, title = '简日双语'}}
+        load_script()
+        env.events['file-loaded']()
+        env.timers = {}
+        env.timer_durs = {}
+        env.messages['font']('Noto Sans CJK SC')
+        check('t68-same-subfont-still-queues-rebuild', #env.timers == 2,
+            'timers=' .. tostring(#env.timers)
+            .. ' ov=' .. table.concat(env.props['sub-ass-style-overrides'] or {}, ','))
+        local hop_i, hop_r = env.timers[1], env.timers[2]
+        if hop_i then hop_i() end
+        local mid = env.props['sub-ass-override']
+        if hop_r then hop_r() end
+        check('t68-same-subfont-rebuild-returns-scale',
+            mid == 'yes' and env.props['sub-ass-override'] == 'scale',
+            'mid=' .. tostring(mid) .. ' final=' .. tostring(env.props['sub-ass-override']))
+        restore68c()
+    end)()
+    end
+end
+
+-- T69（v1.0.18）：白字 + 深灰紫描边（Fool Night 对白 #4A4243）不再被误判成
+-- 标准白字黑边；自动预设只改配色（样式表 PrimaryColour/OutlineColour），
+-- 不写描边粗细、不切 force，多 Style 字号层级保留。
+(function()
+    local function internal_shots(px_a, px_b)
+        -- 4 采样点：白、描边、描边、白 ⇒ 无高饱和色，描边亮度落在旧 60~100 缝档
+        return {
+            subtitles = synth_frame({
+                {px_a, px_b, px_b, GRAY},
+                {GRAY, GRAY, GRAY, GRAY},
+                {px_b, GRAY, px_a, GRAY},
+                {GRAY, GRAY, GRAY, GRAY},
+            }),
+            video = synth_frame({
+                {GRAY, GRAY, GRAY, GRAY},
+                {GRAY, GRAY, GRAY, GRAY},
+                {GRAY, GRAY, GRAY, GRAY},
+                {GRAY, GRAY, GRAY, GRAY},
+            }),
+        }
+    end
+    local ASS69 = table.concat({
+        '[Script Info]',
+        'ScriptType: v4.00+',
+        'PlayResX: 1920',
+        'PlayResY: 1080',
+        '',
+        '[V4+ Styles]',
+        'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+        'Style: Big,TestFont,78,&H00FFFFFF,&H000000FF,&H0043424A,&H00000000,0,0,0,0,100,100,0,0,1,3,0,2,23,23,50,1',
+        'Style: Small,TestFont,52,&H00FFFFFF,&H000000FF,&H0043424A,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,30,30,10,1',
+        '',
+        '[Events]',
+        'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+        'Dialogue: 0,0:00:00.00,9:59:59.00,Big,,0,0,0,,不要',
+    }, '\n')
+
+    -- ① 内封白字 + #4A4243 描边：识别为非标准黑白 → 自动套用黑白预设
+    local restore69 = fresh_script_env()
+    set_tracks(false)
+    env.props['sid'] = 1
+    env.props['sub-text'] = '不要'
+    env.props['sub-ass-override'] = 'scale'
+    env.props['sub-ass-extradata'] = ASS69
+    env.props['track-list'] = {{type = 'sub', id = 1}}
+    env.raw_shots = internal_shots({0xFF, 0xFF, 0xFF}, {0x43, 0x42, 0x4A}) -- #4A4243 bgr
+    load_script()
+    env.messages['inspect']()
+    local rpt69 = last_showtext() or ''
+    check('t69-gray-outline-detected', rpt69:find('描边 #4A4243', 1, true) ~= nil, rpt69)
+    check('t69-gray-outline-applies-preset',
+        env.props['sub-color'] == '#FFFFFF'
+        and env.props['sub-outline-color'] == '#000000',
+        string.format('color=%s outline=%s', tostring(env.props['sub-color']),
+            tostring(env.props['sub-outline-color'])))
+    check('t69-auto-no-outline-size', env.props['sub-outline-size'] == nil,
+        tostring(env.props['sub-outline-size']))
+    flush_timers()
+    check('t69-gray-outline-no-force', env.props['sub-ass-override'] == 'scale',
+        tostring(env.props['sub-ass-override']))
+    check('t69-gray-outline-style-colors', (function()
+        local primary, outline, fontsize = false, false, false
+        for _, v in ipairs(env.props['sub-ass-style-overrides'] or {}) do
+            if v == 'PrimaryColour=&H00FFFFFF' then primary = true end
+            if v == 'OutlineColour=&H00000000' then outline = true end
+            if v:match('^[^=]*Fontsize=') or v:match('^PlayResY=') then fontsize = true end
+        end
+        return primary and outline and not fontsize
+    end)(), table.concat(env.props['sub-ass-style-overrides'] or {}, ' | '))
+    restore69()
+
+    -- ② 内封标准白字黑边：仍保持原样（不误套预设）
+    local restore69b = fresh_script_env()
+    set_tracks(false)
+    env.props['sid'] = 1
+    env.props['sub-text'] = '白字'
+    env.props['sub-ass-override'] = 'scale'
+    env.props['track-list'] = {{type = 'sub', id = 1}}
+    env.raw_shots = internal_shots({0xFF, 0xFF, 0xFF}, {0x00, 0x00, 0x00})
+    load_script()
+    env.messages['inspect']()
+    check('t69-standard-white-black-unchanged', env.props['sub-color'] == nil,
+        tostring(env.props['sub-color']))
+    restore69b()
+
+    -- ③ 外挂 ASS 白字 + #4A4243 描边：文件解析路径同样判非标准黑白并转黑白
+    local restore69c = fresh_script_env()
+    set_tracks(false)
+    env.vfs['C:/fake-config/gray-outline.ass'] = make_ass('&H00FFFFFF', '&H0043424A')
+    set_external_track('C:/fake-config/gray-outline.ass')
+    env.props['sub-ass-override'] = 'scale'
+    load_script()
+    env.messages['inspect']()
+    check('t69-external-gray-outline-applies', env.props['sub-color'] == '#FFFFFF'
+        and env.props['sub-outline-color'] == '#000000',
+        string.format('color=%s outline=%s', tostring(env.props['sub-color']),
+            tostring(env.props['sub-outline-color'])))
+    flush_timers()
+    check('t69-external-gray-outline-no-force', env.props['sub-ass-override'] == 'scale',
+        tostring(env.props['sub-ass-override']))
+    restore69c()
+end)()
+
+--------------------------------------------------------------------
+-- T60 v1.0.22 样式表写入门（流媒体防丢句）
+--   真机实证：句中（事件显示中）写 sub-ass-style-overrides 触发解码器重建，
+--   流上已消费的事件包无法重读 → 首句中字丢失。门规则：句中写入挂起，
+--   空档（sub-text / secondary-sub-text 均空）落盘；连续对白 20 tick 兜底；
+--   暂停不计龄；playback-time < 0（加载链）与 end-file 强制直写；
+--   挂起值作为「当前应生效列表」供后写者合并。
+--------------------------------------------------------------------
+;(function()
+    -- ① 句中写入挂起：preset-apply 不直接落盘，属性不变、轮询建立
+    local r60a = fresh_script_env()
+    set_tracks(false)
+    env.props['sid'] = 1
+    env.props['sub-ass-override'] = 'scale'
+    env.props['playback-time'] = 3.4
+    env.props['sub-text'] = '会合\n待ち合わせ'
+    env.props['path'] = 'http://127.0.0.1:11500/play/eromanga-sensei-01.mkv'
+    load_script()
+    env.messages['preset-apply']()
+    check('stylegate-busy-write-deferred',
+        env.props['sub-ass-style-overrides'] == nil
+        and env.props['sub-color'] == '#FFFFFF',
+        string.format('list=%s color=%s',
+            tostring(env.props['sub-ass-style-overrides']),
+            tostring(env.props['sub-color'])))
+    check('stylegate-pending-timer-armed', #env.periodic_timers == 1
+        and not env.periodic_timers[1].killed,
+        tostring(#env.periodic_timers))
+    -- ② 空档落盘：sub-text 清空后第一个 tick，挂起值写入属性且轮询停止
+    env.props['sub-text'] = ''
+    fire_periodic(1)
+    check('stylegate-gap-flushes-pending',
+        env.props['sub-ass-style-overrides'] ~= nil
+        and env.periodic_timers[1].killed,
+        string.format('list=%s killed=%s',
+            tostring(env.props['sub-ass-style-overrides'] ~= nil),
+            tostring(env.periodic_timers[1].killed)))
+    r60a()
+
+    -- ③ 次字幕事件也算句中：secondary-sub-text 非空同样挂起
+    local r60b = fresh_script_env()
+    set_tracks(true)
+    env.props['sid'] = 1
+    env.props['sub-ass-override'] = 'scale'
+    env.props['playback-time'] = 2.0
+    env.props['sub-text'] = ''
+    env.props['secondary-sub-text'] = 'まちあわせ'
+    env.props['path'] = 'http://127.0.0.1:11500/play/eromanga-sensei-01.mkv'
+    load_script()
+    env.messages['preset-apply']()
+    check('stylegate-sec-busy-deferred', env.props['sub-ass-style-overrides'] == nil,
+        tostring(env.props['sub-ass-style-overrides']))
+    r60b()
+
+    -- ④ 连续对白没有空档：20 tick（5s）兜底落盘，样式最终生效
+    local r60c = fresh_script_env()
+    set_tracks(false)
+    env.props['sid'] = 1
+    env.props['sub-ass-override'] = 'scale'
+    env.props['playback-time'] = 5.0
+    env.props['sub-text'] = '连续对白不停歇'
+    env.props['path'] = 'http://127.0.0.1:11500/play/eromanga-sensei-01.mkv'
+    load_script()
+    env.messages['preset-apply']()
+    fire_periodic(19)
+    check('stylegate-19-ticks-still-deferred',
+        env.props['sub-ass-style-overrides'] == nil,
+        tostring(env.props['sub-ass-style-overrides']))
+    fire_periodic(1)
+    check('stylegate-20-ticks-forces-flush',
+        env.props['sub-ass-style-overrides'] ~= nil,
+        tostring(env.props['sub-ass-style-overrides'] ~= nil))
+    r60c()
+
+    -- ⑤ 暂停不计龄：暂停中反复 tick 不落盘，恢复播放后照常兜底
+    local r60d = fresh_script_env()
+    set_tracks(false)
+    env.props['sid'] = 1
+    env.props['sub-ass-override'] = 'scale'
+    env.props['playback-time'] = 4.0
+    env.props['pause'] = true
+    env.props['sub-text'] = '暂停中的句子'
+    env.props['path'] = 'http://127.0.0.1:11500/play/eromanga-sensei-01.mkv'
+    load_script()
+    env.messages['preset-apply']()
+    fire_periodic(30)
+    check('stylegate-pause-no-aging',
+        env.props['sub-ass-style-overrides'] == nil,
+        tostring(env.props['sub-ass-style-overrides']))
+    env.props['pause'] = false
+    fire_periodic(20)
+    check('stylegate-resume-then-flush',
+        env.props['sub-ass-style-overrides'] ~= nil,
+        tostring(env.props['sub-ass-style-overrides'] ~= nil))
+    r60d()
+
+    -- ⑥ 加载链直写：playback-time < 0（播放未开始）即使 sub-text 残留也立即写，
+    --    保证字幕轨解码器 init 时列表就位
+    local r60e = fresh_script_env()
+    set_tracks(false)
+    env.props['sid'] = 1
+    env.props['sub-ass-override'] = 'scale'
+    env.props['sub-text'] = '上个文件残留'
+    env.props['sub-ass-style-overrides'] = {'Fontsize=50'}
+    env.props['path'] = 'http://127.0.0.1:11500/play/eromanga-sensei-01.mkv'
+    load_script()
+    check('stylegate-load-phase-writes-immediately',
+        env.props['sub-ass-style-overrides'] ~= nil
+            and #env.props['sub-ass-style-overrides'] == 0,
+        tostring(env.props['sub-ass-style-overrides']))
+    r60e()
+
+    -- ⑦ end-file 清场强制直写：即便句中（sub-text 残留）也立即剥托管键
+    local r60f = fresh_script_env()
+    set_tracks(false)
+    env.props['sid'] = 1
+    env.props['sub-ass-override'] = 'scale'
+    env.props['playback-time'] = 8.0
+    env.props['sub-text'] = '旧文件最后一句'
+    env.props['sub-ass-style-overrides'] = {'Fontsize=50', 'UserKey=1'}
+    env.props['path'] = 'http://127.0.0.1:11500/play/eromanga-sensei-01.mkv'
+    load_script()
+    env.events['end-file']()
+    check('stylegate-endfile-forces-strip',
+        env.props['sub-ass-style-overrides'] ~= nil
+            and #env.props['sub-ass-style-overrides'] == 1
+            and env.props['sub-ass-style-overrides'][1] == 'UserKey=1',
+        tostring(env.props['sub-ass-style-overrides']))
+    r60f()
+
+    -- ⑧ 本地文件句中不挂门禁：包可重读，写入立即生效（v1.0.21 行为不回退）
+    local r60g = fresh_script_env()
+    set_tracks(false)
+    env.props['sid'] = 1
+    env.props['sub-ass-override'] = 'scale'
+    env.props['path'] = 'C:/videos/local-anime-01.mkv'
+    env.props['playback-time'] = 3.4
+    env.props['sub-text'] = '会合\n待ち合わせ'
+    load_script()
+    env.messages['preset-apply']()
+    check('stylegate-local-writes-immediately',
+        env.props['sub-ass-style-overrides'] ~= nil
+        and env.props['sub-color'] == '#FFFFFF',
+        string.format('list=%s color=%s',
+            tostring(env.props['sub-ass-style-overrides']),
+            tostring(env.props['sub-color'])))
+    r60g()
+
+    -- ⑨ v1.0.23 套用类 eager 路径：流上句中立即写 + 回退 seek 重 demux 找回当前句
+    --    （v1.0.22 挂起的代价：检测必须等第一句像素，写入只能挂起 → 第一句套不上样式）
+    local r60h = fresh_script_env()
+    set_tracks(false)
+    env.props['sid'] = 1
+    env.props['sub-ass-override'] = 'scale'
+    env.props['path'] = 'http://127.0.0.1:11500/play/eromanga-sensei-01.mkv'
+    env.props['playback-time'] = 4.5
+    env.props['sub-start'] = 3.37
+    env.props['sub-text'] = '会合\n待ち合わせ'
+    -- ass-full Dialogue 行：CN 事件 3.36 起、JP 3.44 起 —— 回退目标必须早于
+    -- 最早的包（3.36−0.1=3.26），否则关键帧夹在两包之间会漏重投（真机教训）
+    env.props['sub-text/ass-full'] = 'Dialogue: 1,0:00:03.36,0:00:06.90,Dial-CN,\n'
+        .. 'Dialogue: 0,0:00:03.44,0:00:06.90,Dial-JP,'
+    load_script()
+    env.messages['preset-apply']()
+    -- 立即写（不挂起）+ 0.1s 后回退 seek 到句首（绝对+精确）
+    check('stylegate-eager-stream-writes-immediately',
+        env.props['sub-ass-style-overrides'] ~= nil
+        and env.props['sub-color'] == '#FFFFFF',
+        string.format('list=%s color=%s',
+            tostring(env.props['sub-ass-style-overrides']),
+            tostring(env.props['sub-color'])))
+    check('stylegate-eager-redisplay-seek-armed', #env.timers >= 1,
+        tostring(#env.timers))
+    env.timers[1]()   -- 第一个 timer = eager 回退 seek（flash 的 show-text 在其后）
+    local seek_seen = false
+    for _, c in ipairs(env.commands) do
+        if c[1] == 'seek' and c[3] == 'absolute+exact'
+            and tonumber(c[2]) and math.abs(tonumber(c[2]) - 3.26) < 0.01 then
+            seek_seen = true
+        end
+    end
+    check('stylegate-eager-seek-to-sub-start', seek_seen,
+        table.concat(env.commands and
+            (function() local t = {} for _, c in ipairs(env.commands) do
+                t[#t + 1] = c[1] end return t end)() or {}, ','))
+    r60h()
+
+    -- ⑩ eager 边界：句龄 >2s（回退幅度过大）回落挂起路径，不 seek
+    local r60i = fresh_script_env()
+    set_tracks(false)
+    env.props['sid'] = 1
+    env.props['sub-ass-override'] = 'scale'
+    env.props['path'] = 'http://127.0.0.1:11500/play/eromanga-sensei-01.mkv'
+    env.props['playback-time'] = 8.0
+    env.props['sub-start'] = 5.0
+    env.props['sub-text'] = '长句子还在显示'
+    load_script()
+    env.messages['preset-apply']()
+    check('stylegate-eager-old-sentence-defers',
+        env.props['sub-ass-style-overrides'] == nil,
+        tostring(env.props['sub-ass-style-overrides']))
+    local seek2 = false
+    for _, c in ipairs(env.commands) do
+        if c[1] == 'seek' then seek2 = true end
+    end
+    check('stylegate-eager-old-sentence-no-seek', not seek2,
+        tostring(seek2))
+    r60i()
+
+    -- ⑪ eager 本地文件：立即写且绝不 seek（回退只属于流媒体）
+    local r60j = fresh_script_env()
+    set_tracks(false)
+    env.props['sid'] = 1
+    env.props['sub-ass-override'] = 'scale'
+    env.props['path'] = 'C:/videos/local-anime-01.mkv'
+    env.props['playback-time'] = 4.5
+    env.props['sub-start'] = 3.37
+    env.props['sub-text'] = '会合\n待ち合わせ'
+    load_script()
+    env.messages['preset-apply']()
+    local seek3 = false
+    for _, c in ipairs(env.commands) do
+        if c[1] == 'seek' then seek3 = true end
+    end
+    check('stylegate-eager-local-immediate-no-seek',
+        env.props['sub-ass-style-overrides'] ~= nil and not seek3,
+        string.format('list=%s seek=%s',
+            tostring(env.props['sub-ass-style-overrides'] ~= nil), tostring(seek3)))
+    r60j()
+
+    -- ⑫ eager 空档（sub-text 已空）：busy()==false，立即写且不 seek
+    local r60k = fresh_script_env()
+    set_tracks(false)
+    env.props['sid'] = 1
+    env.props['sub-ass-override'] = 'scale'
+    env.props['path'] = 'http://127.0.0.1:11500/play/eromanga-sensei-01.mkv'
+    env.props['playback-time'] = 4.5
+    env.props['sub-start'] = -1
+    env.props['sub-text'] = ''
+    load_script()
+    env.messages['preset-apply']()
+    local seek4 = false
+    for _, c in ipairs(env.commands) do
+        if c[1] == 'seek' then seek4 = true end
+    end
+    check('stylegate-eager-gap-immediate-no-seek',
+        env.props['sub-ass-style-overrides'] ~= nil and not seek4,
+        string.format('list=%s seek=%s',
+            tostring(env.props['sub-ass-style-overrides'] ~= nil), tostring(seek4)))
+    r60k()
+end)()
 
 for _, r in ipairs(restore50) do r() end
 restore51(); restore49(); restore48()
