@@ -4775,6 +4775,149 @@ end)()
     r60k()
 end)()
 
+--------------------------------------------------------------------
+-- T61 v1.0.24 流媒体加载期 ASS 头预判（early preapply，免回跳 seek）
+--   真实流 sub-ass-extradata 在 pt=0 即带齐 [V4+ Styles] 配色（早于首句数秒）。
+--   仅在「流 + 内封 + 首个头 + 未进句中 + 明确需要转黑白」时提前写样式表；
+--   标准黑白 / 本地 / 外挂 / 双轨跳过 / 迟到头一律回退原像素检测链。
+--------------------------------------------------------------------
+;(function()
+    local HDR = '[Script Info]\nPlayResY: 1080\n\n[V4+ Styles]\n'
+        .. 'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, '
+        .. 'OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, '
+        .. 'ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, '
+        .. 'Alignment, MarginL, MarginR, MarginV, Encoding\n'
+        .. 'Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,'
+        .. '0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n'
+        .. 'Style: Dial-CN,TMLRUUWW,78,&H00FFFFFF,&H008FB4E4,&H0043424A,&H00000000,'
+        .. '0,0,0,0,100,100,3,0,1,3,0,2,23,23,50,1\n'
+        .. 'Style: Dial-JP,QMDKZHTM,52,&H00FFFFFF,&H008FB4E4,&H0043424A,&H00000000,'
+        .. '0,0,0,0,100,100,3,0,1,3,0,2,30,30,10,1\n'
+        .. 'Style: Staff,FLJOXHVP,64,&H000000FF,&H000000FF,&H00000000,&H00000000,'
+        .. '0,0,0,0,100,100,3,0,1,0,0,5,23,23,10,1\n\n[Events]\n'
+        .. 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n'
+    local HDR_BW = HDR:gsub('&H0043424A', '&H00000000')
+
+    local function has_entry(key)
+        for _, e in ipairs(env.props['sub-ass-style-overrides'] or {}) do
+            if e == key then return true end
+        end
+        return false
+    end
+    local function seek_seen()
+        for _, c in ipairs(env.commands or {}) do
+            if c[1] == 'seek' then return true end
+        end
+        return false
+    end
+
+    -- ① 流 + 内封灰紫描边头：pt=0 预判并直接写样式表，无 seek、无像素检测
+    local r61a = fresh_script_env()
+    set_tracks(false)
+    env.props['sid'] = 1
+    env.props['sub-ass-override'] = 'scale'
+    env.props['path'] = 'http://127.0.0.1:11500/play/stream-01.mkv'
+    env.props['playback-time'] = 0
+    env.props['sub-text'] = ''
+    load_script()
+    fire_prop('sub-ass-extradata', HDR)
+    check('early-preapply-stream-colors-written',
+        has_entry('PrimaryColour=&H00FFFFFF')
+        and has_entry('OutlineColour=&H00000000')
+        and env.props['sub-color'] == '#FFFFFF'
+        and env.props['sub-outline-color'] == '#000000',
+        table.concat(env.props['sub-ass-style-overrides'] or {}, ', '))
+    check('early-preapply-no-seek', not seek_seen(), tostring(seek_seen()))
+    check('early-preapply-report-shown',
+        (env.overlay and env.overlay.data or ''):find('已套用预设样式', 1, true) ~= nil,
+        env.overlay and env.overlay.data or '')
+    -- 第一句出现时 inspect_done=true，不再触发像素检测/重试/回跳 seek
+    local timers_before = #env.timers
+    local report_count = env.overlay.update_count
+    fire_prop('sub-text', '会合\n待ち合わせ')
+    fire_periodic(4)
+    check('early-preapply-no-late-inspect',
+        #env.timers == timers_before and env.overlay.update_count == report_count
+        and has_entry('PrimaryColour=&H00FFFFFF') and not seek_seen(),
+        string.format('timers=%d/%d report=%d/%d seek=%s', #env.timers, timers_before,
+            env.overlay.update_count, report_count, tostring(seek_seen())))
+    r61a()
+
+    -- ② 流 + 标准白字黑边头：不提前套用（仍走原检测，保持原样）
+    local r61b = fresh_script_env()
+    set_tracks(false)
+    env.props['sid'] = 1
+    env.props['sub-ass-override'] = 'scale'
+    env.props['path'] = 'http://127.0.0.1:11500/play/stream-01.mkv'
+    env.props['playback-time'] = 0
+    load_script()
+    fire_prop('sub-ass-extradata', HDR_BW)
+    check('early-preapply-bw-not-applied',
+        not has_entry('PrimaryColour=&H00FFFFFF'),
+        table.concat(env.props['sub-ass-style-overrides'] or {}, ', '))
+    r61b()
+
+    -- ③ 本地文件：即使头是灰紫描边也不提前套用（保留先原样后检测时序）
+    local r61c = fresh_script_env()
+    set_tracks(false)
+    env.props['sid'] = 1
+    env.props['sub-ass-override'] = 'scale'
+    env.props['path'] = 'C:/videos/local-01.mkv'
+    env.props['playback-time'] = 0
+    load_script()
+    fire_prop('sub-ass-extradata', HDR)
+    check('early-preapply-local-skipped',
+        not has_entry('PrimaryColour=&H00FFFFFF'),
+        table.concat(env.props['sub-ass-style-overrides'] or {}, ', '))
+    r61c()
+
+    -- ④ 外挂字幕：走文件解析路径，ASS 头预判不介入
+    local r61d = fresh_script_env()
+    set_tracks(false)
+    env.vfs['C:/fake-config/ext.ass'] = 'hello'
+    set_external_track('C:/fake-config/ext.ass')
+    env.props['sid'] = 1
+    env.props['sub-ass-override'] = 'scale'
+    env.props['path'] = 'http://127.0.0.1:11500/play/stream-01.mkv'
+    env.props['playback-time'] = 0
+    load_script()
+    fire_prop('sub-ass-extradata', HDR)
+    check('early-preapply-external-skipped',
+        not has_entry('PrimaryColour=&H00FFFFFF'),
+        table.concat(env.props['sub-ass-style-overrides'] or {}, ', '))
+    r61d()
+
+    -- ⑤ 双轨且 skip_dual=true：不提前套用
+    local r61e = fresh_script_env()
+    set_tracks(true)
+    env.props['sid'] = 1
+    env.props['secondary-sid'] = 2
+    env.props['sub-ass-override'] = 'scale'
+    env.props['path'] = 'http://127.0.0.1:11500/play/stream-01.mkv'
+    env.props['playback-time'] = 0
+    load_script()
+    fire_prop('sub-ass-extradata', HDR)
+    check('early-preapply-dual-skipped',
+        not has_entry('PrimaryColour=&H00FFFFFF'),
+        table.concat(env.props['sub-ass-style-overrides'] or {}, ', '))
+    r61e()
+
+    -- ⑥ 头迟到（已进句中）：不提前套用、不 seek，交回 v1.0.23 eager 检测链
+    local r61f = fresh_script_env()
+    set_tracks(false)
+    env.props['sid'] = 1
+    env.props['sub-ass-override'] = 'scale'
+    env.props['path'] = 'http://127.0.0.1:11500/play/stream-01.mkv'
+    env.props['playback-time'] = 4.0
+    env.props['sub-text'] = '会合\n待ち合わせ'
+    load_script()
+    fire_prop('sub-ass-extradata', HDR)
+    check('early-preapply-late-header-skipped',
+        not has_entry('PrimaryColour=&H00FFFFFF') and not seek_seen(),
+        table.concat(env.props['sub-ass-style-overrides'] or {}, ', '))
+    r61f()
+end)()
+
 for _, r in ipairs(restore50) do r() end
 restore51(); restore49(); restore48()
 restore13(); restore14()

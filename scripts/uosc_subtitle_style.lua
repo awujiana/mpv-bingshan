@@ -1,5 +1,5 @@
 ---- uosc_subtitle_style.lua —— 内封字幕样式快速切换（uosc 菜单）
--- @version: 1.0.23
+-- @version: 1.0.24
 -- ⚠ 上面这行版本标记由 script-modules/updater.lua 读取，用来判定本地版本：
 --   本地 >= 远端时不更新、绝不降级。改动功能时请同步递增版本号，否则
 --   自更新会认为本地仍是旧版（或误判成同版本反复「已更新」）。
@@ -1181,8 +1181,9 @@ end
 -- v1.0.18：单轨双语的主对白 Style 排版。只选底部对齐的 CN/EN/JP Style，
 -- 跳过 Top / OP / ED / IN / Staff / Sign 等非主对白，避免移动歌词和注释。
 
-local function main_dialogue_lang_hint(style_name, alignment)
-    if alignment ~= 1 and alignment ~= 2 and alignment ~= 3 then return nil end
+-- v1.0.24：非主对白 Style 名（Top/Staff/Sign/Title/OP/ED/IN…），
+-- 挂在 runtime 上避免新增主 chunk 局部量（LuaJIT 200 locals 上限）
+function runtime.non_dialogue_ass_style(style_name)
     local name = tostring(style_name or '')
     local lower = name:lower()
     if lower:find('top', 1, true) or lower:find('staff', 1, true)
@@ -1191,11 +1192,17 @@ local function main_dialogue_lang_hint(style_name, alignment)
         or lower:find('fx', 1, true) or lower:find('ruby', 1, true)
         or lower:find('comment', 1, true) or lower:find('karaoke', 1, true)
         or name:find('顶部', 1, true) or name:find('片头', 1, true)
-        or name:find('片尾', 1, true) then return nil end
+        or name:find('片尾', 1, true) then return true end
     if lower:match('^op[%s%-_]') or lower:match('^ed[%s%-_]')
         or lower:match('^in[%s%-_]') or lower:match('^op$')
-        or lower:match('^ed$') or lower:match('^in$') then return nil end
-    return ass_style_lang_hint(name)
+        or lower:match('^ed$') or lower:match('^in$') then return true end
+    return false
+end
+
+local function main_dialogue_lang_hint(style_name, alignment)
+    if alignment ~= 1 and alignment ~= 2 and alignment ~= 3 then return nil end
+    if runtime.non_dialogue_ass_style(style_name) then return nil end
+    return ass_style_lang_hint(style_name)
 end
 
 local function single_language_styles()
@@ -3877,12 +3884,126 @@ mp.observe_property('secondary-sub-scale', 'number',
 -- 本文件首个头由 file-loaded / ass_pending 负责，只有「已适配过之后再换头」
 -- 才补一次应用。
 --------------------------------------------------------------------
+-- v1.0.24 流媒体「加载期 ASS 头预判」（early preapply，消除 v1.0.23 回跳 seek）
+--   真机实证（torrserver + CR WEB-DL 内封简日双语单轨）：sub-ass-extradata 在
+--   pt=0（首句 pt=3.378）即到达，[V4+ Styles] 的 PrimaryColour / OutlineColour
+--   已全部就位（Dial-CN=白字 + #4A4243 灰紫描边）。因此流媒体上无需等第一句
+--   像素采样、也无需句中写入+回退 seek：在解码器 init 之前按 ASS 头配色判定并
+--   写好样式表，第一句直接带预设样式，零重建、零丢包、零播放位置回跳。
+--   适用范围严格限定：
+--     ① 仅网络流（本地文件不受重建丢包影响，且保留「先看到原字幕再转黑白」时序）；
+--     ② 仅内封 ASS（外挂字幕走 parse_ass_file 精确路径，行为不变）；
+--     ③ 仅首个 ASS 头且未进句中（sub-text / secondary-sub-text 均空）；
+--     ④ 仅「明确需要转黑白」的头（复用 needs_preset / is_colored_hex 等既有判据）；
+--        判标准黑白或头迟到/缺色列时返回 nil，原像素检测 + v1.0.22 门禁 /
+--        v1.0.23 eager 完整保留作回退（如内联 \1c 彩字仍由像素采样兜底）。
+--   ⚠ 挂在 runtime 上，不新增主 chunk 顶层局部量（LuaJIT 200 locals 上限）。
+function runtime.ass_header_preset_info(header)
+    if type(header) ~= 'string' or header == '' then return nil end
+    if current_sub_path() then return nil end
+    local columns, styles_section = nil, false
+    local styles = {}
+    for line in header:gmatch('[^\r\n]+') do
+        local section = line:match('^%s*%[([^%]]+)%]')
+        if section then
+            styles_section = section:lower():find('v4', 1, true) ~= nil
+            columns = nil
+        elseif styles_section then
+            local format = line:match('^%s*Format%s*:%s*(.*)$')
+            if format and format:lower():find('primarycolour', 1, true) then
+                columns = {}
+                local idx = 0
+                for f in (format .. ','):gmatch('(.-),') do
+                    idx = idx + 1
+                    columns[f:lower():gsub('^%s+', ''):gsub('%s+$', '')] = idx
+                end
+            elseif columns and line:match('^%s*Style%s*:') then
+                local body = line:match('^%s*Style%s*:%s*(.*)$') or ''
+                local vals = {}
+                for v in (body .. ','):gmatch('(.-),') do
+                    vals[#vals + 1] = v:gsub('^%s+', ''):gsub('%s+$', '')
+                end
+                local function col(key)
+                    local i = columns[key]
+                    return i and vals[i] or nil
+                end
+                local function ass_color(s)
+                    if type(s) ~= 'string' then return nil end
+                    local b, g, r = s:match('^&H%x%x(%x%x)(%x%x)(%x%x)%s*$')
+                    if not b then b, g, r = s:match('^&H(%x%x)(%x%x)(%x%x)%s*$') end
+                    if not r then return nil end
+                    return ('#%s%s%s'):format(r, g, b):upper()
+                end
+                local pc = ass_color(col('primarycolour'))
+                if pc then
+                    styles[#styles + 1] = {
+                        name = col('name') or '',
+                        primary = pc,
+                        outline = ass_color(col('outlinecolour')) or '#000000',
+                        fontsize = tonumber(col('fontsize')) or 0,
+                        alignment = tonumber(col('alignment')) or 2,
+                    }
+                end
+            end
+        end
+    end
+    if #styles == 0 then return nil end
+    -- 只取底部对齐的主对白 Style，排除 Top/Staff/Sign/Title/OP/ED/IN 等非对白配色
+    local dialogue = {}
+    for _, s in ipairs(styles) do
+        if main_dialogue_lang_hint(s.name, s.alignment) then
+            dialogue[#dialogue + 1] = s
+        end
+    end
+    if #dialogue == 0 then
+        for _, s in ipairs(styles) do
+            if s.alignment >= 1 and s.alignment <= 3
+                and not runtime.non_dialogue_ass_style(s.name) then
+                dialogue[#dialogue + 1] = s
+            end
+        end
+    end
+    if #dialogue == 0 then dialogue = styles end
+    -- 任一主对白 Style 命中 needs_preset 即提前套用（取字号最大的作报告配色）
+    local hit, hit_size
+    for _, s in ipairs(dialogue) do
+        local info = {source = 'ass-header', color = s.primary,
+            outline_color = s.outline}
+        info.colored = is_colored_hex(info.color)
+            or is_colored_hex(info.outline_color)
+        if needs_preset(info) and (not hit or s.fontsize > hit_size) then
+            hit, hit_size = info, s.fontsize
+        end
+    end
+    return hit
+end
+
 local function reapply_ass_track(header)
     if type(header) ~= 'string' or header == '' then return end
     if header == ass_applied_header then return end
     local switching = ass_applied_header ~= nil
     ass_applied_header = header
     if not switching then
+        -- v1.0.24：流媒体加载期预判——pt=0 拿到头即在解码器 init 前写好预设样式，
+        -- 免掉「等第一句像素 → 句中重建 → 回跳 seek」整条链。
+        if runtime.style_list_stream() and not runtime.style_list_busy()
+            and preset.enabled and not runtime.reset_original
+            and not (has_secondary_track() and preset.skip_dual) then
+            local info = runtime.ass_header_preset_info(header)
+            if info then
+                apply_preset(true, true)
+                inspect_done = true
+                inspect_attempts = 0
+                fad_skip_count = 0
+                local internal_id = current_internal_id()
+                if internal_id then inspected_internal[internal_id] = true end
+                runtime.last_report_show = runtime.show_report
+                if runtime.last_report_show then
+                    flash_tl(preset_report(info, true, false), o.report_ms or 6000)
+                end
+                runtime.gate_log('EARLY-PREAPPLY', info.color .. '/' .. info.outline_color)
+            end
+        end
         -- 首个 ASS 头可能在 file-loaded 之后才由首个字幕包填好：此时也要做
         -- 单轨双语识别并补应用一次，否则布局/字体覆盖要等用户手动操作才写。
         if not bilingual_preserve and ass_single_bilingual() then
