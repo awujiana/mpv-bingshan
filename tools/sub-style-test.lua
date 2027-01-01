@@ -4950,6 +4950,81 @@ end)()
     r61g()
 end)()
 
+-- T62：前段 OP / 非对白字幕不锁死自动预设检测（v1.0.27）--------------------------------
+-- 片头 OP 歌词常是白字黑边、正片对白才是白字灰紫描边；若把 OP 当对白采样，
+-- inspect_done 会被置 true，正片对白出现后永不套用。
+;(function()
+    local ASS62 = table.concat({
+        '[Script Info]', 'PlayResY: 1080', '', '[V4+ Styles]',
+        'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, '
+            .. 'OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, '
+            .. 'ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, '
+            .. 'Alignment, MarginL, MarginR, MarginV, Encoding',
+        'Style: Dial-CN,Arial,78,&H00FFFFFF,&H008FB4E4,&H0043424A,&H00000000,'
+            .. '0,0,0,0,100,100,0,0,1,3,0,2,23,23,50,1',
+        'Style: OP - CN,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,'
+            .. '-1,0,0,0,100,100,0,0,1,2,0,2,10,10,30,1',
+        '', '[Events]',
+        'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+        'Dialogue: 0,0:00:00.50,0:00:01.40,OP - CN,,0,0,0,,OP lyric',
+    }, '\n')
+    local function shots62(px_a, px_b)
+        return {
+            subtitles = synth_frame({
+                {px_a, px_b, px_b, GRAY},
+                {GRAY, GRAY, GRAY, GRAY},
+                {px_b, GRAY, px_a, GRAY},
+                {GRAY, GRAY, GRAY, GRAY},
+            }),
+            video = synth_frame({
+                {GRAY, GRAY, GRAY, GRAY},
+                {GRAY, GRAY, GRAY, GRAY},
+                {GRAY, GRAY, GRAY, GRAY},
+                {GRAY, GRAY, GRAY, GRAY},
+            }),
+        }
+    end
+    local function has_color_entry()
+        for _, e in ipairs(env.props['sub-ass-style-overrides'] or {}) do
+            if e == 'PrimaryColour=&H00FFFFFF' or e == 'OutlineColour=&H00000000' then
+                return true
+            end
+        end
+        return false
+    end
+    local r62 = fresh_script_env()
+    set_tracks(false)
+    env.props['sid'] = 1
+    env.props['sub-ass-override'] = 'scale'
+    env.props['sub-ass-extradata'] = ASS62
+    env.props['sub-text'] = 'OP lyric'
+    env.props['sub-text/ass-full'] =
+        'Dialogue: 0,0:00:00.50,0:00:01.40,OP - CN,,0,0,0,,OP lyric'
+    env.raw_shots = shots62({0xFF, 0xFF, 0xFF}, {0x00, 0x00, 0x00})
+    load_script()
+    env.events['file-loaded']()
+    -- 首检采到 OP（白字黑边）：必须跳过且不设 inspect_done
+    flush_timers()
+    check('non-dialogue-op-not-locked',
+        env.props['sub-color'] == nil and not has_color_entry(),
+        string.format('color=%s ov=%s', tostring(env.props['sub-color']),
+            table.concat(env.props['sub-ass-style-overrides'] or {}, ', ')))
+    -- 正片对白出现（Dial-CN 灰紫描边）：等待重试应继续采样并套用预设
+    env.raw_shots = shots62({0xFF, 0xFF, 0xFF}, {0x43, 0x42, 0x4A})
+    fire_prop('sub-text/ass-full',
+        'Dialogue: 0,0:00:07.00,0:00:09.50,Dial-CN,,0,0,0,,原来只是个光会耍嘴皮子的杂碎')
+    fire_prop('sub-text', '原来只是个光会耍嘴皮子的杂碎')
+    flush_timers()
+    check('non-dialogue-then-dialogue-applies-preset',
+        env.props['sub-color'] == '#FFFFFF'
+        and env.props['sub-outline-color'] == '#000000'
+        and has_color_entry(),
+        string.format('color=%s outline=%s ov=%s', tostring(env.props['sub-color']),
+            tostring(env.props['sub-outline-color']),
+            table.concat(env.props['sub-ass-style-overrides'] or {}, ', ')))
+    r62()
+end)()
+
 for _, r in ipairs(restore50) do r() end
 restore51(); restore49(); restore48()
 restore13(); restore14()

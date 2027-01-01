@@ -1,5 +1,5 @@
 ---- uosc_subtitle_style.lua —— 内封字幕样式快速切换（uosc 菜单）
--- @version: 1.0.26
+-- @version: 1.0.27
 -- ⚠ 上面这行版本标记由 script-modules/updater.lua 读取，用来判定本地版本：
 --   本地 >= 远端时不更新、绝不降级。改动功能时请同步递增版本号，否则
 --   自更新会认为本地仍是旧版（或误判成同版本反复「已更新」）。
@@ -930,6 +930,7 @@ end
 function runtime.style_list_reset()
     runtime.style_list_pending = nil
     runtime.single_geometry_unknown = false
+    runtime.non_dialogue_wait = 0
     runtime.early_preapplied = false
     runtime.initial_sid_resolved = false
     if runtime.style_list_timer then
@@ -1206,6 +1207,28 @@ local function main_dialogue_lang_hint(style_name, alignment)
     if alignment ~= 1 and alignment ~= 2 and alignment ~= 3 then return nil end
     if runtime.non_dialogue_ass_style(style_name) then return nil end
     return ass_style_lang_hint(style_name)
+end
+
+-- v1.0.27：当前显示的事件是否全是非对白字幕（OP / ED / IN / Staff / Title /
+-- Screen / Note / Sign 等）。片头 OP 歌词常是白字黑边、正片对白才是灰紫描边；
+-- 若把 OP 当作对白采样，inspect_done 会被锁死，之后正片对白永不套用预设。
+-- 从 sub-text/ass-full 的 Dialogue: 行取 Style 名；解析不到时返回 false
+-- （不改变旧行为，避免没有 Dialogue 行的片源/测试桩被误拦）。
+function runtime.current_subtitle_is_non_dialogue()
+    local full = mp.get_property('sub-text/ass-full')
+    if type(full) ~= 'string' or full == '' then return false end
+    local count, non_dialogue = 0, 0
+    for line in full:gmatch('[^\r\n]+') do
+        local style_name = line:match('^%s*Dialogue:%s*[^,]+,[^,]+,[^,]+,([^,]*),')
+        if style_name then
+            style_name = style_name:gsub('^%s+', ''):gsub('%s+$', '')
+            count = count + 1
+            if runtime.non_dialogue_ass_style(style_name) then
+                non_dialogue = non_dialogue + 1
+            end
+        end
+    end
+    return count > 0 and count == non_dialogue
 end
 
 local function single_language_styles()
@@ -3104,6 +3127,27 @@ run_inspect = function(gen, allow_retry)
         inspect_done = true
         return
     end
+    -- v1.0.27：加载期已按 ASS 头预判写好配色，无需再跑像素检测
+    -- （避免片头 OP 期间重检、误弹报告或重复写样式表）
+    if runtime.early_preapplied then
+        inspect_done = true
+        return
+    end
+    -- v1.0.27：前段 OP / ED / Staff / Title 等非对白字幕不参与预设判定。
+    -- 不消耗 inspect_total / inspect_attempts，仅按 inspect_retry_delay
+    -- 等待真正的主对白出现（有界 900 次 ≈ 15 分钟，防全程无对白时无限轮询）。
+    if allow_retry ~= false and runtime.current_subtitle_is_non_dialogue() then
+        runtime.non_dialogue_wait = (runtime.non_dialogue_wait or 0) + 1
+        if runtime.non_dialogue_wait <= 900 and not inspect_scheduled then
+            inspect_scheduled = true
+            mp.add_timeout(o.inspect_retry_delay or 1.0, function()
+                inspect_scheduled = false
+                run_inspect(gen, true)
+            end)
+        end
+        return
+    end
+    runtime.non_dialogue_wait = 0
     if inspect_total >= INSPECT_TOTAL_CAP then return end
     inspect_total = inspect_total + 1
     local info = inspect_style()
@@ -4000,7 +4044,9 @@ local function reapply_ass_track(header)
         -- 几乎同时到达，即便此刻 sub-text 还空，写样式表触发的解码器重建仍会与
         -- CN/JP 包投递撞车（真机实证只找回日文、中字整句丢失）。这类场景一律
         -- 不做加载期预判，交回原检测链 + v1.0.23 eager 回退 seek 重 demux。
-        if runtime.style_list_stream() and not runtime.style_list_busy()
+        if runtime.style_list_stream()
+            and (not runtime.style_list_busy()
+                or runtime.current_subtitle_is_non_dialogue())
             and (mp.get_property_number('playback-time', -1) or -1) <= 1.0
             and preset.enabled and not runtime.reset_original
             and not (has_secondary_track() and preset.skip_dual) then
@@ -4206,6 +4252,8 @@ mp.observe_property('sub-text', 'string', function(_, val)
     local new_segment = (not is_empty) and sub_text_was_empty
     sub_text_was_empty = is_empty
     if is_empty then return end
+    -- v1.0.27：片头 OP 歌词 / Staff / Title 等非对白段不触发检测、不刷新额度
+    if runtime.current_subtitle_is_non_dialogue() then return end
     -- 新一段对白开始（片头结束进正片、或 seek 到有字幕处后的第一句）：刷新重试额度。
     -- 否则片头/片尾无对白时首轮额度（inspect_retries）会被耗尽，此处再检时额度已满，
     -- 采样一次失败就永久放弃——表现为「拖动进度到正片后，彩色字幕既不识别也不转黑白」。
@@ -4327,6 +4375,7 @@ local function reinspect_track()
     inspect_attempts = 0
     inspect_total = 0
     fad_skip_count = 0          -- 换轨后内容不同：淡入淡出连跳计数一并清零
+    runtime.non_dialogue_wait = 0
     sub_text_was_empty = true
     -- 内封像素采样要求「还没被我们的 force 白字覆盖」：切到新轨前先撤掉上一条轨
     -- 的自动预设（只清 auto=true，用户手动设的样式不动），否则 inspect_style
