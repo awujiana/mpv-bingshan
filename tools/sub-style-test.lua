@@ -3922,6 +3922,9 @@ local function setup64(header, options, state, preset_content)
     for key, value in pairs(options or {}) do env.opt_overrides[key] = value end
     load_script()
     env.events['file-loaded']()
+    -- v1.0.29：几何未知窗口对流媒体与本地文件统一——首句双行对白（中文在前，
+    -- natural=false）到达才判定几何并写显式叠层；本组断言以此默认几何为准。
+    fire_prop('sub-text', '那本公会也挑个人放逐掉吧\nそれじゃうちも1人追放するか')
     return restore
 end
 
@@ -3979,8 +3982,12 @@ check('t64-manual-pos-releases-layout',
     override64('Dial-CN', 'MarginV') == nil
     and override64('Dial-JP', 'MarginV') == nil,
     table.concat(env.props['sub-ass-style-overrides'] or {}, ','))
--- 新文件重新允许自动布局。
+-- 新文件重新允许自动布局（几何未知窗口重新打开，等首句双行对白判定）。
 env.events['file-loaded']()
+check('t64-file-loaded-reopens-geometry-window',
+    override64('Dial-CN', 'MarginV') == nil,
+    tostring(override64('Dial-CN', 'MarginV')))
+fire_prop('sub-text', '那本公会也挑个人放逐掉吧\nそれじゃうちも1人追放するか')
 check('t64-file-loaded-restores-layout', override64('Dial-CN', 'MarginV') ~= nil,
     tostring(override64('Dial-CN', 'MarginV')))
 env.events['end-file']()
@@ -4143,9 +4150,11 @@ local function setup65(header, has_secondary, languages)
     env.props['sub-font-size'] = 38
     env.props['sub-ass-override'] = 'scale'
     env.props['sub-ass-extradata'] = header
-    env.props['sub-ass-style-overrides'] = nil
+    env.props['sub-ass-overrides'] = nil
     load_script()
     env.events['file-loaded']()
+    -- v1.0.29：首句双行对白（中文在前，natural=false）判定几何后才写显式叠层。
+    fire_prop('sub-text', '中文对白\nEnglish subtitle')
     return restore
 end
 
@@ -5189,6 +5198,76 @@ end)()
         layout_entry() ~= nil,
         table.concat(env.props['sub-ass-style-overrides'] or {}, ', '))
     r71b()
+end)()
+
+-- T72：本地文件几何未知窗口与流媒体统一（v1.0.29）--------------------------
+-- v1.0.28 只对流媒体开窗、本地文件仍走加载链直写叠层；v1.0.29 移除该兼容
+-- 分支：本地文件同样在首句判定几何前不写叠层，CN 在前双行对白到达后立即补写。
+;(function()
+    local HDR72 = table.concat({
+        '[Script Info]', 'PlayResY: 1080', '', '[V4+ Styles]',
+        'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, '
+            .. 'OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, '
+            .. 'ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, '
+            .. 'Alignment, MarginL, MarginR, MarginV, Encoding',
+        'Style: Dial-CN,TMLRUUWW,78,&H00FFFFFF,&H008FB4E4,&H0043424A,&H00000000,'
+            .. '0,0,0,0,100,100,3,0,1,3,0,2,23,23,50,1',
+        'Style: Dial-JP,QMDKZHTM,52,&H00FFFFFF,&H008FB4E4,&H0043424A,&H00000000,'
+            .. '0,0,0,0,100,100,3,0,1,3,0,2,30,30,10,1',
+        '', '[Events]',
+        'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+    }, '\n')
+    local function layout_entry72()
+        for _, e in ipairs(env.props['sub-ass-style-overrides'] or {}) do
+            if e:find('MarginV=', 1, true) or e:find('Fontsize=', 1, true) then
+                return e
+            end
+        end
+        return nil
+    end
+    local r72 = fresh_script_env()
+    set_tracks(false)
+    env.props['sid'] = 1
+    env.props['sub-ass-override'] = 'scale'
+    env.props['path'] = 'D:/videos/ep07.mkv'
+    env.props['sub-ass-extradata'] = HDR72
+    load_script()
+    env.events['file-loaded']()
+    check('local-geo-unknown-load-no-layout',
+        layout_entry72() == nil,
+        table.concat(env.props['sub-ass-style-overrides'] or {}, ', '))
+    env.props['sub-text/ass-full'] =
+        'Dialogue: 0,0:00:00.00,0:00:02.50,Dial-CN,,0,0,0,,小 钢 珠'
+    fire_prop('sub-text', '小 钢 珠')
+    fire_periodic(1)
+    check('local-geo-unknown-single-line-no-layout',
+        layout_entry72() == nil,
+        string.format('layout=%s ov=%s', tostring(layout_entry72()),
+            table.concat(env.props['sub-ass-style-overrides'] or {}, ', ')))
+    env.props['sub-text/ass-full'] =
+        'Dialogue: 0,0:00:02.80,0:00:05.90,Dial-CN,,0,0,0,,中文对白\n'
+        .. 'Dialogue: 0,0:00:02.80,0:00:05.90,Dial-JP,,0,0,0,,日本語の対白'
+    fire_prop('sub-text', '中文对白\n日本語の対白')
+    fire_prop('sub-text', '')
+    fire_periodic(1)
+    check('local-geo-known-cn-first-writes-layout',
+        layout_entry72() ~= nil,
+        table.concat(env.props['sub-ass-style-overrides'] or {}, ', '))
+    r72()
+    -- 图片型视频（mpv 恒不填 sub-text，无法判定几何）：不阻塞默认叠层
+    local r72b = fresh_script_env()
+    set_tracks(false)
+    env.props['sid'] = 1
+    env.props['sub-ass-override'] = 'scale'
+    env.props['path'] = 'D:/videos/cover.mkv'
+    env.props['sub-ass-extradata'] = HDR72
+    env.props['current-tracks/video'] = {codec = 'mjpeg', image = true}
+    load_script()
+    env.events['file-loaded']()
+    check('local-image-video-writes-layout',
+        layout_entry72() ~= nil,
+        table.concat(env.props['sub-ass-style-overrides'] or {}, ', '))
+    r72b()
 end)()
 
 for _, r in ipairs(restore50) do r() end

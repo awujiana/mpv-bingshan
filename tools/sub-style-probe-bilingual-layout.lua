@@ -79,6 +79,11 @@ local function stats(tag)
     local da, db = subtitles.data, video.data
     local rows = {}
     local count = 0
+    -- 左侧竖排职员表区域（Vert-CN，Alignment=4）的 bbox：竖排应高远大于宽；
+    -- 单行 @ 文本会横向重叠成宽扁条（用户截图指正），据此断言夹具确为竖列。
+    local left = {x0 = w, x1 = -1, y0 = h, y1 = -1, count = 0}
+    local left_x_limit = math.floor(w * 0.25)
+    local left_y_limit = math.floor(h * 0.55)
     for y = 0, h - 1 do
         local row_count = 0
         for x = 0, w - 1 do
@@ -86,7 +91,16 @@ local function stats(tag)
             local bb, gg, rr = da:byte(i, i + 2)
             local b2, g2, r2 = db:byte(j, j + 2)
             if math.abs(bb - b2) + math.abs(gg - g2) + math.abs(rr - r2) > 60 then
-                row_count = row_count + 1
+                if x < left_x_limit and y < left_y_limit then
+                    left.count = left.count + 1
+                    if x < left.x0 then left.x0 = x end
+                    if x > left.x1 then left.x1 = x end
+                    if y < left.y0 then left.y0 = y end
+                    if y > left.y1 then left.y1 = y end
+                elseif x >= left_x_limit then
+                    -- 只把右侧对白区计入行带，左侧竖排职员表不干扰对白分带
+                    row_count = row_count + 1
+                end
             end
         end
         rows[y] = row_count
@@ -104,7 +118,8 @@ local function stats(tag)
             band.y1 = y
         end
     end
-    local result = {tag = tag, w = w, h = h, count = count, rows = rows, bands = bands}
+    local result = {tag = tag, w = w, h = h, count = count, rows = rows, bands = bands,
+        left = left}
     local descriptions = {}
     for i, band in ipairs(bands) do
         descriptions[i] = string.format('%d..%d', band.y0, band.y1)
@@ -335,6 +350,14 @@ local function check_layout(original, arranged)
     record('bl-japanese-shrinks',
         arranged.count < original.count * 0.9,
         string.format('original=%d arranged=%d', original.count, arranged.count))
+    -- 左侧竖排职员表：夹具必须真的是可读竖列（高 ≥ 2×宽），不能是单行 @ 文本
+    -- 横向重叠成宽扁条（用户截图指正「左边的字不可读，应竖着」）。
+    local lb = arranged.left
+    local lb_w = (lb and lb.x1 >= 0) and (lb.x1 - lb.x0 + 1) or 0
+    local lb_h = (lb and lb.y1 >= 0) and (lb.y1 - lb.y0 + 1) or 0
+    record('bl-vertical-staff-column',
+        lb ~= nil and lb.count > 80 and lb_h >= lb_w * 2,
+        string.format('count=%d bbox=%dx%d', lb and lb.count or 0, lb_w, lb_h))
     finish()
 end
 

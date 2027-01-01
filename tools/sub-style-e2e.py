@@ -1320,12 +1320,16 @@ def main():
                 '&H00000000,0,0,0,0,100,100,0,0,1,5,0,2,30,30,10,1')
     # Aegisub 的 @ 前缀 = 竖排字体（字形旋转 90°）。用户报障：全局 FontName
     # 会把 OP/ED 两侧竖排职员表压成横排。此 Style 不参与上下分离（Alignment=4）。
+    # ⚠ 夹具事件必须逐字 \N 排成竖列：mpv/libass 对单行 @ 文本会把所有字按
+    #   横向步进画在同一行（字形互相重叠、不可读），用户截图指正「左边的字不可读，
+    #   应竖着」——竖排夹具本身必须是可读竖列，否则测的就不是竖排样式。
+    vert_text = '竖\\N排\\N职\\N员\\N表\\Nテ\\Nス\\Nト'
     vert_style = ('Style: Vert-CN,@Arial,44,&H00FFFFFF,&H000000FF,&H00000000,'
                   '&H00000000,0,0,0,0,100,100,0,0,1,2,0,4,10,10,40,1')
     bl_fixture = os.path.join(workdir, 'bilingual-style-layout.mkv')
     mkvmod.build(
         bl_fixture, bars=0, playres_y=1080,
-        events=('中文对白测试', '日本語の対白テスト', '竖排职员表テスト'),
+        events=('中文对白测试', '日本語の対白テスト', vert_text),
         event_styles=('Dial-CN', 'Dial-JP', 'Vert-CN'),
         styles=(cn_style, jp_style, vert_style),
     )
@@ -1408,6 +1412,7 @@ def main():
         'bl-arranged-two-separated-bands', 'bl-chinese-above-japanese',
         'bl-arranged-gap-tight',
         'bl-japanese-remains-bottom', 'bl-japanese-shrinks',
+        'bl-vertical-staff-column',
     ))
     # 轮次二（font，无预置字体）：运行时选 Noto Sans CJK SC（与 --sub-font
     # 基线同名），竖排(@)字体保向、全局 FontName 缺席，且必须两跳重建并回 scale。

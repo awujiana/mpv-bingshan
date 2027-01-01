@@ -1,5 +1,5 @@
 ---- uosc_subtitle_style.lua —— 内封字幕样式快速切换（uosc 菜单）
--- @version: 1.0.28
+-- @version: 1.0.29
 -- ⚠ 上面这行版本标记由 script-modules/updater.lua 读取，用来判定本地版本：
 --   本地 >= 远端时不更新、绝不降级。改动功能时请同步递增版本号，否则
 --   自更新会认为本地仍是旧版（或误判成同版本反复「已更新」）。
@@ -268,6 +268,10 @@ local runtime = {
     -- 已得到中文在上、日文在下的紧贴行距；此时若再写 MarginV/缩小 JP 字号
     -- 反而把两行拉宽。检测到不同 Layer 后完全保留原版几何（只保留描边封顶）。
     single_layered_native = false,
+    -- v1.0.29：几何尚未判定（首句双行对白 / layered 事件到达之前）。流媒体与
+    -- 本地文件一律置 true：首句前无法知道 CN/JP 排版几何，不得写 MarginV /
+    -- JP.Fontsize 叠层，否则会先显示错误间距再撤销（v1.0.28 用户截图回归）。
+    single_geometry_unknown = true,
 }
 
 --------------------------------------------------------------------
@@ -929,9 +933,10 @@ end
 -- 丢弃挂起值（换文件：新文件的加载链会全量重算）
 function runtime.style_list_reset()
     runtime.style_list_pending = nil
-    -- v1.0.28：流媒体新文件在首句判定几何（layered / natural / 双行）之前
-    -- 不写叠层（本地文件保留原行为：加载链即写叠层）
-    runtime.single_geometry_unknown = runtime.style_list_stream()
+    -- v1.0.29：新文件在首句判定几何（layered / natural / 双行）之前一律不写
+    -- 叠层——本地文件与流媒体统一（v1.0.28 曾对流媒体单独开窗，本地文件仍
+    -- 走加载链直写叠层，属于不必要的兼容分支，已移除）
+    runtime.single_geometry_unknown = true
     runtime.non_dialogue_wait = 0
     runtime.early_preapplied = false
     runtime.initial_sid_resolved = false
@@ -1249,38 +1254,46 @@ local function single_language_styles()
     return by_lang
 end
 
+-- v1.0.29：图片型视频（current-tracks/video.image=true）mpv 恒不填 sub-text /
+-- sub-text-ass / sub-text/ass-full（真机实证），无法从对白判定 layered / natural
+-- 几何；此时不阻塞默认叠层，否则图片 + 内封双语 ASS 的定向排版会永久失效。
+function runtime.geometry_undeterminable()
+    local video = mp.get_property_native('current-tracks/video')
+    return type(video) == 'table' and video.image == true
+end
+
 local function single_language_style_entries()
     local by_lang = single_language_styles()
     if not by_lang or single_style.released then return {} end
-    -- v1.0.25：流媒体加载期 ASS 头预判发生在首句之前，此时尚无法从
-    -- sub-text/ass-full 判定 layered / natural 几何；若照常写显式 MarginV 与
-    -- JP.Fontsize 叠层，会把原版紧贴排版改成错误间距/缩小日文，且流上后续
-    -- 清理会被写入门推迟到空档 ⇒ 首句（乃至整段）保持错误几何。
-    -- 此窗口内一律不写单语样式布局键，让解码器直接用原生 ASS 几何。
-    if runtime.single_geometry_unknown then return {} end
+    -- v1.0.25：加载期（首句之前）尚无法从 sub-text/ass-full 判定 layered /
+    -- natural 几何；若照常写显式 MarginV 与 JP.Fontsize 叠层，会把原版紧贴排版
+    -- 改成错误间距/缩小日文，且流上后续清理会被写入门推迟到空档 ⇒ 首句（乃至
+    -- 整段）保持错误几何。此窗口内一律不写单语样式布局键，让解码器直接用
+    -- 原生 ASS 几何。
+    if runtime.single_geometry_unknown and not runtime.geometry_undeterminable() then
+        return {}
+    end
     local info = ass_style_info()
     local cn = by_lang.cn
     local bottom = by_lang.jp or by_lang.en
-    local scale = o.dual_layout_scale
-    if type(scale) ~= 'number' then scale = 0.8 end
-    scale = clamp(scale, SCALE_MIN, SCALE_MAX)
+    local scale = clamp(o.dual_layout_scale, SCALE_MIN, SCALE_MAX)
     local jp_native = by_lang.jp and math.min(by_lang.jp.fontsize, cn.fontsize * scale) or nil
-    local jp_ratio = single_style.jp_size_ratio or 0.85
+    local jp_ratio = single_style.jp_size_ratio
     local sizes = {jp = jp_native and math.max(1, math.floor(jp_native * jp_ratio + 0.5)) or nil}
     -- 主对白描边按默认预设上限 3（特粗）封顶，行盒 2×描边高度随之自适应；
     -- 原本小于上限的样式保持原样，不反向加粗（0/1 的细描边不被改厚）。
     local function single_outline(style)
         local original = style and style.outline
         if type(original) ~= 'number' then original = 2 end
-        local cap = single_style.outline_cap or 3
+        local cap = single_style.outline_cap
         if original > cap then return cap, true end
         return original, false
     end
     -- 自适应行距：下排行盒（字号 + 2×实际描边）+ 呼吸间距（≥2 单位，
     -- 或字号的 4% 向下取整），随字号 / 描边 / 日文限缩自动伸缩。
     local function single_stack_step(size, outline)
-        local gap_ratio = single_style.line_gap_ratio or 0.04
-        local min_gap = single_style.min_line_gap or 2
+        local gap_ratio = single_style.line_gap_ratio
+        local min_gap = single_style.min_line_gap
         return size + 2 * (outline or 0)
             + math.max(min_gap, math.floor(size * gap_ratio))
     end
@@ -1289,7 +1302,7 @@ local function single_language_style_entries()
     -- v1.0.21：用户可在菜单选择「双语行距预设」。native（默认）保留字幕组
     -- 原生紧贴几何；legacy 则显式叠层（此前的上下间距），选择后随 preset.json
     -- 持久化，后续自动套用同样生效。
-    local legacy_spacing = preset and preset.single_spacing == 'legacy'
+    local legacy_spacing = preset.single_spacing == 'legacy'
     if runtime.single_layered_native and not legacy_spacing then
         local styled = {cn}
         if by_lang.jp then styled[#styled + 1] = by_lang.jp end
@@ -4054,10 +4067,9 @@ local function reapply_ass_track(header)
             and not (has_secondary_track() and preset.skip_dual) then
             local info = runtime.ass_header_preset_info(header)
             if info then
-                -- 首句未到、几何未知：禁止写单语样式 MarginV / JP.Fontsize 叠层，
-                -- 直到首句 sub-text 到达并由 ass_note_text 判定 layered / natural；
-                -- 预判期先禁止 eager seek（冷启动零回跳）。
-                runtime.single_geometry_unknown = true
+                -- 首句未到：几何未知标志已由 style_list_reset 置位，单语样式
+                -- MarginV / JP.Fontsize 叠层自动延后到 ass_note_text 判定
+                -- layered / natural 之后；预判期先禁止 eager seek（冷启动零回跳）。
                 runtime.early_preapply_active = true
                 apply_preset(true, true)
                 runtime.early_preapply_active = nil
@@ -4206,6 +4218,7 @@ local function ass_note_text(val)
         if line_count >= 2 then
             -- 拿到双行对白即完成几何判定（natural true/false 都算），此后按
             -- layered / natural 结果决定是否写叠层
+            local geometry_was_unknown = runtime.single_geometry_unknown
             runtime.single_geometry_unknown = false
             local function has_kana(text)
                 return text:find('\227\129') or text:find('\227\130') or text:find('\227\131')
@@ -4224,6 +4237,11 @@ local function ass_note_text(val)
                     apply_all(false)
                     nudge_reconfigure()
                 end
+            elseif geometry_was_unknown and bilingual_preserve then
+                -- 首句双行且 natural=false（中文在前，与默认值相同）：几何已判定，
+                -- 需补一次应用把显式叠层写出去（否则要等到下一次 apply_all）。
+                apply_all(false)
+                nudge_reconfigure()
             end
         end
     end
