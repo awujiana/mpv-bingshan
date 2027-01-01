@@ -1794,3 +1794,80 @@ v1.0.22 写入门的遗留代价：自动预设的检测（像素采样）必须
 | 单测 | `stylegate-eager-*` 4 条：流上句中立即写 + seek 到解析目标（3.36−0.1=3.26）/ 句龄 >2s 回落挂起且不 seek / 本地立即写不 seek / 空档立即写不 seek；总 **547 条全绿** |
 | 真机验证 | torrserver 流：EAGER-WRITE pt=3.44 → REDISPLAY-SEEK target=3.26（ass-full 解析 CN 3.36 / JP 3.44 取最早）→ 整句找回 `sub="待ち合わせ\n会合"`，CN 带（960–990 桶 ~1000px）与 JP 带（1000–1070）全程在场，seek 回看正常 |
 | 可见代价 | 套用瞬间播放位置回跳句龄（≤2s，一般 ~1.2s），音视频从句首重放一次 |
+
+### 26.12 v1.0.24：流媒体加载期 ASS 头预判（更好的首句解法，免回跳 seek）
+
+v1.0.23 的 eager 路径能保住第一句，但以「套用瞬间回跳句龄 ≤2s 从句首重放」为代价。用户追问是否有更好解法，真机探针给出关键证据：`sub-ass-extradata` 在 torrserver 流 `t=0.03, pt=0` 即到达且含全部 `[V4+ Styles]` 颜色字段（`Dial-CN: PrimaryColour=&H00FFFFFF, OutlineColour=&H0043424A`），而首句 `sub-text` 到 `pt=3.378` 才出现。这意味着预设判定无需等待第一句像素。
+
+| 项 | 内容 |
+| --- | --- |
+| 核心思路 | 在解码器 init 之前把样式表写好：解码器直接带新配色渲染第一句，句中根本不写 `sub-ass-style-overrides`，因此既不触发重建丢包、也不需要回退 seek 重 demux |
+| 适用范围 | 严格限定「网络流 ∧ 内封 ASS ∧ 首个头 ∧ `not style_list_busy()` ∧ 明确判需要转黑白」。本地文件保留「先看到原字幕、再转黑白」时序与 E2E 契约；外挂字幕走 `parse_ass_file` 精确路径；标准黑白头、双轨跳过、迟到头返回 nil 回退原检测链；内联 `\1c` 彩字仍由像素采样兜底 |
+| 实现 | `runtime.ass_header_preset_info(header)` 按 `[V4+ Styles]` 的 Format 列解析 `PrimaryColour` / `OutlineColour`（`&HAABBGGRR` → `#RRGGBB`），只取底部对齐主对白 Style（`main_dialogue_lang_hint`，非对白判定抽到 `runtime.non_dialogue_ass_style`），复用 `is_colored_hex` / `needs_preset` 判据；`reapply_ass_track` 在首个头分支提前 `apply_preset(true,true)` + `inspect_done=true` + 左上角报告。状态/函数挂 `runtime` 表，不新增主 chunk 顶层 local（LuaJIT 200 locals 上限） |
+| 单测 | `early-preapply-*` 9 条：流上提前写 `PrimaryColour=&H00FFFFFF` / `OutlineColour=&H00000000` 且无 seek/二次检测 / 标准黑白不套 / 本地 / 外挂 / 双轨 / 迟到头跳过；总 **556 条全绿** |
+| 真机对照 | 冷启动（清空持久化 state）首句 `pt=3.587`：关闭自动预设 `white=3027 black=0 graypurple=3530`；v1.0.24 `white=2924 black=3743 graypurple=261`；`[SLG]` 只有加载期 `EARLY-PREAPPLY` + `WRITE(immediate)`，无 `EAGER-WRITE` / `REDISPLAY-SEEK`。E2E 15 组 **374 条 PASS / 0 FAIL** |
+
+### 26.13 v1.0.25：加载期预判的两个初次启动回归（原生几何 + 静默报告）
+
+v1.0.24 上线后用户三图对照发现两处回归：正确套用版与原片版都保持字幕组原生紧贴行距/日文字号，而错误版出现「高间距 + 更小的日语字幕」（`Dial-CN.MarginV=62 / Dial-JP.MarginV=10 / Dial-JP.Fontsize=44`），且左上角报告与 uosc_danmaku 启动提示重叠串行。
+
+| 项 | 内容 |
+| --- | --- |
+| 几何回归根因 | 预判发生在首句 `sub-text/ass-full` 之前，`single_layered_native` / `single_natural_order` 尚未判定，`single_language_style_entries()` 按默认分支写显式叠层；流上首句的清理写入又被 v1.0.22 门禁推迟到空档，错误几何跨句残留 |
+| 修复 | 新增 `runtime.single_geometry_unknown`：预判期置 true，首句 `ass_note_text` / `style_list_reset` 复位；`single_language_style_entries()` 在该窗口返回 `{}`，解码器 init 只拿原生 ASS 几何 + 配色覆盖 |
+| 报告撞字根因 | 预判 `pt≈0.2` 弹 6s 左上 `ass-events` 报告，uosc_danmaku 同时弹 3s「匹配内容 / 弹幕加载完成」提示，两者 `n7` 同位置互相覆盖 |
+| 修复 | 加载期无感预判不弹报告（`runtime.last_report_show=false`）；保留 `[SLG] EARLY-PREAPPLY` 调试与 API 快照 |
+| 竞态守卫 | `runtime.early_preapply_active` 期间禁止 eager seek（首句竞态到达走门禁挂起）；`sid=auto→1` 初始解析不触发 `reinspect_track()`，避免定位起播撤销预判并重检 eager seek |
+| 验证 | 单测 **557 条全绿**（新增 `early-preapply-no-layout-override` / `early-preapply-no-osd-report`）；真实流冷启动与 `--start=19` 样式表只剩 `PrimaryColour=&H00FFFFFF \| OutlineColour=&H00000000`，无 `MarginV` / `Fontsize` / `EAGER-WRITE` / `REDISPLAY-SEEK`，截图像素几何与原片紧贴排版一致 |
+
+### 26.14 v1.0.26：冷启动窗口硬边界（断点续播自动预设不生效）
+
+生产配置 `save-position-on-quit=yes` + `watch-later-options=start,vid,aid,sid` 让重开文件直接恢复到上次位置（实测 `start=20.32, sid=1`）。此时 `sub-ass-extradata` 到达时首句已在同一时刻 demux，v1.0.25 预判的配色写入要么被写入门挂起等空档（当前句「没变化」），要么重建撞上 CN/JP 包投递只剩日文行。
+
+| 项 | 内容 |
+| --- | --- |
+| 根因 | 加载期零 seek 预判成立的前提是「解码器 init 时尚无任何字幕包被消费」；冷启动 pt≈0 满足，断点续播 pt>1 不满足 |
+| 修复 | 预判硬边界 `playback-time ≤ 1.0 ∧ not style_list_busy()`；续播 / 定位起播一律跳过，交回原像素检测 + v1.0.23 eager 回退 seek 重 demux |
+| 竞态兜底 | 若预判调用期内首句到达产生 `runtime.style_list_pending`，清空挂起值并立即 `style_list_eager_write(pending)`，不静默挂起 |
+| 验证 | 单测 **558 条全绿**（新增 `early-preapply-resume-not-early`）；真实流 `start=20.32/sid=1` 复现→修复：检测链 EAGER-WRITE / REDISPLAY-SEEK 后白字黑边生效、中日语双行完整、原生紧贴几何 |
+
+### 26.15 v1.0.27：非对白字幕守卫（前面有 OP / 前段无对白时正片不套用）
+
+用户报障：前面有 OP 或前段没有对白字幕时，正片对白（如 01:33「原来只是个光会耍嘴皮子的杂碎」）仍是原灰紫描边。复现片（OP Style `OP - CN` 白字黑边 0.5–5.5s → 对白 Style `Dial-CN` 白字 `#4A4243` 7s 起）证明 v1.0.26 首检采 OP 判「标准黑白」并锁死 `inspect_done=true`，对白出现后检测链不再运行；「前段没有对白字幕」实为片头只有 Staff / Title / Screen 等非对白字幕，同一锁死机制。
+
+| 项 | 内容 |
+| --- | --- |
+| 守卫 | `runtime.current_subtitle_is_non_dialogue()` 解析 `sub-text/ass-full` 的 `Dialogue:` 第 4 列 Style 名，仅当全部命中 `runtime.non_dialogue_ass_style`（OP/ED/IN/Staff/Title/Screen/Note/Sign/Top 等）时返回 true；解析不到 Style 时返回 false，保持旧行为 |
+| 检测链 | `run_inspect` 与 `sub-text` 观察器遇非对白段跳过采样、不置 `inspect_done`、不消耗 `inspect_total` / `inspect_attempts`，按 `inspect_retry_delay` 有界等待（900 次）；`runtime.early_preapplied` 为真时短路像素检测；`file-loaded` / 切轨经 `style_list_reset` 清零 `non_dialogue_wait` |
+| 加载期预判 | `pt ≤ 1.0` 冷启动硬边界不变；允许「句中但全为非对白」时仍走零 seek ASS 头预判 |
+| 验证 | 单测 **563 条全绿**（T70 五条：OP→对白两条 + ED→小剧场三条，`ed-then-omake-applies-preset` 有空档、`ed-omake-nogap-applies-preset` 无空档紧接）；ED→小剧场复现片有空档 `pt=5.08`、无空档 `pt=4.60` 均写入 `PrimaryColour` / `OutlineColour`；复现片 7.08s 正片对白即写入 `PrimaryColour=&H00FFFFFF` / `OutlineColour=&H00000000`；真实流冷启动零 seek 预判、定位起播 EAGER-WRITE + REDISPLAY-SEEK 均完好；E2E 15 组 **374 条 PASS / 0 FAIL** |
+
+### 26.16 v1.0.28：流媒体几何未知窗口（修复 07 集先长间距后原样式）
+
+用户报障 07 集「一开始是长上下间距，后面又变回原字幕样式」。07 集首句是片头单行屏幕字「小 钢 珠」（pt=0.04），对白从 pt=2.84 起。真机两条路径复现：
+
+| 路径 | 现象 | 根因 | 修复 |
+| --- | --- | --- | --- |
+| 冷启动（pt≈0 预判） | pt=2.71 样式表 = 叠层 + 配色 → 「能不能别约在这里见面」长上下间距 + 缩小日文（图 1） | 首句单行到达时 `ass_note_text` 立即清 `single_geometry_unknown`，此时 layered / natural 尚未判定，`single_language_style_entries()` 按默认分支写 `Dial-CN.MarginV=62 / Dial-JP.MarginV=10 / Dial-JP.Fontsize=44` | `single_geometry_unknown` 只在 layered 判定成功或拿到 ≥2 行对白（natural 判定完成）时清除；单行/空档期间保持 true，只写配色不写叠层 |
+| 续播（start=5.238） | pt=5.24 样式表 = 叠层（无配色）→ pt=6.42 空档清空 → 原样式紧贴（图 2）→ 之后才 EAGER 写配色 | `file-loaded` 加载链在几何未知时直接写叠层，空档 `FLUSH #=0` 清空造成「叠层→原样→黑边」跳变 | `style_list_reset()` 置 `single_geometry_unknown=true`；`reinspect_track()` 换轨重新置 true。v1.0.28 当时只对流媒体开窗（本地文件保留旧行为），该兼容分支已在 v1.0.29 移除 |
+
+| 验证 | 结果 |
+| --- | --- |
+| 单测 | **569 条全绿**（T71 六条：预判无叠层 / 单行无叠层 / layered 无叠层 / 续播加载链无叠层 / natural 无 MarginV / 同 Layer 判定后才写叠层） |
+| 真机 07 集 | 冷启动与续播 GPU 截屏：`能不能别约在这里见面`、`而且我讨厌小钢珠` 均白字纯黑描边 + 原生紧贴行距；`STYLE` 全程只有 `PrimaryColour=&H00FFFFFF \| OutlineColour=&H00000000`，无 `MarginV` / `Fontsize` 叠层 |
+| E2E | 15 组 **374 条 PASS / 0 FAIL** |
+
+### 26.17 v1.0.29：几何未知窗口统一与不必要兜底清理
+
+v1.0.28 把几何未知窗口限定为流媒体（`style_list_reset()` 写 `runtime.style_list_stream()`），本地文件仍走加载链直写叠层——目的只是保留本地文件旧行为与 T64 / E2E 契约，属于不必要的兼容分支。v1.0.29 移除该分支并把相关兜底清理干净：
+
+| 项目 | v1.0.28 | v1.0.29 |
+| --- | --- | --- |
+| 几何未知标志初始化 | 仅流媒体新文件置 true | 流媒体与本地文件统一：`style_list_reset()` 一律置 true，`reinspect_track()` 换轨置 true；`runtime.single_geometry_unknown` 初值即 true |
+| 清除条件 | layered 判定成功或拿到 ≥2 行对白 | 不变；另修复首句双行且 `natural=false`（中文在前，与默认值相同）时清除标志后不触发应用的缺口——补一次 `apply_all(false)` + `nudge_reconfigure()` |
+| 加载期预判内赋值 | 预判入口再写一次 `single_geometry_unknown = true` | 删除：reset 已置位；若首句已判定几何，预判不得把它回退为未知 |
+| 单语样式兜底 | `single_style.jp_size_ratio or 0.85` / `outline_cap or 3` / `line_gap_ratio or 0.04` / `min_line_gap or 2`、`preset and preset.single_spacing`、`dual_layout_scale` 类型回退 | 删除（`single_style` 初始化即含这四项，`preset` 恒为表，`dual_layout_scale` 由 conf 数字项解析；范围仍由 `clamp(SCALE_MIN, SCALE_MAX)` 守护） |
+| 保留的「仅流媒体」分支 | 样式表写入门、eager 回退 seek、加载期 ASS 头预判 | 保留：前两者因为本地文件字幕包可重读、重建不丢句；预判是流媒体零回跳 seek 的优化，本地文件走原检测链无代价 |
+| 图片型视频例外 | 无（本地加载链直接写叠层，恰好掩盖） | 新增 `runtime.geometry_undeterminable()`：`current-tracks/video.image=true` 时 mpv 恒不填 `sub-text` / `sub-text-ass` / `sub-text/ass-full`，几何无法判定，窗口不得阻塞默认叠层（否则图片 + 内封双语 ASS 的定向排版永久失效；E2E 5o layout 轮单帧图片夹具暴露） |
+| 5o 竖排夹具修正 | 单行 `@` 文本被 libass 横向重叠成不可读宽扁条 | 夹具事件改逐字 `\N` 竖列；探针 `stats()` 单独统计左侧 25% 区域 bbox、新增 `bl-vertical-staff-column`（高 ≥ 2×宽，实测 `count=604 bbox=14x74`），左侧竖排像素不再计入对白分带 |
+| 验证 | 569 条 | 单测 **574 条全绿**（新增 T72 本地文件几何窗口 4 条：加载无叠层 / 单行无叠层 / CN 在前双行即写叠层 / 图片型视频不阻塞；T64 补 `t64-file-loaded-reopens-geometry-window`，T64/T65 夹具在 file-loaded 后补首句双行对白）；E2E 15 组 **375 条 PASS / 0 FAIL** |
