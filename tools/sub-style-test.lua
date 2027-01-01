@@ -5084,6 +5084,113 @@ end)()
     r70c()
 end)()
 
+-- T71：流媒体几何未知窗口（v1.0.28）------------------------------------------
+-- 首句是单行（如片头屏幕字「小 钢 珠」）或续播加载链时，CN/JP 排版几何尚未
+-- 判定；此时绝不能写 MarginV / JP.Fontsize 叠层，否则会先显示「长上下间距 +
+-- 缩小日文」，等双行对白判定 layered 再撤销（07 集用户截图回归）。
+;(function()
+    local HDR71 = table.concat({
+        '[Script Info]', 'PlayResY: 1080', '', '[V4+ Styles]',
+        'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, '
+            .. 'OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, '
+            .. 'ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, '
+            .. 'Alignment, MarginL, MarginR, MarginV, Encoding',
+        'Style: Dial-CN,TMLRUUWW,78,&H00FFFFFF,&H008FB4E4,&H0043424A,&H00000000,'
+            .. '0,0,0,0,100,100,3,0,1,3,0,2,23,23,50,1',
+        'Style: Dial-JP,QMDKZHTM,52,&H00FFFFFF,&H008FB4E4,&H0043424A,&H00000000,'
+            .. '0,0,0,0,100,100,3,0,1,3,0,2,30,30,10,1',
+        '', '[Events]',
+        'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+    }, '\n')
+    local function layout_entry()
+        for _, e in ipairs(env.props['sub-ass-style-overrides'] or {}) do
+            if e:find('MarginV=', 1, true) or e:find('Fontsize=', 1, true) then
+                return e
+            end
+        end
+        return nil
+    end
+    local function margin_entry()
+        for _, e in ipairs(env.props['sub-ass-style-overrides'] or {}) do
+            if e:find('MarginV=', 1, true) then return e end
+        end
+        return nil
+    end
+    local function has_color()
+        for _, e in ipairs(env.props['sub-ass-style-overrides'] or {}) do
+            if e == 'PrimaryColour=&H00FFFFFF' then return true end
+        end
+        return false
+    end
+
+    -- ① 流媒体冷启动预判 + 首句单行：预判只写配色，单行到达也不写叠层
+    local r71a = fresh_script_env()
+    set_tracks(false)
+    env.props['sid'] = 1
+    env.props['sub-ass-override'] = 'scale'
+    env.props['path'] = 'http://127.0.0.1:11500/play/stream-07.mkv'
+    env.props['playback-time'] = 0
+    env.props['sub-text'] = ''
+    load_script()
+    fire_prop('sub-ass-extradata', HDR71)
+    check('geo-unknown-preapply-no-layout',
+        has_color() and layout_entry() == nil,
+        table.concat(env.props['sub-ass-style-overrides'] or {}, ', '))
+    env.props['sub-text/ass-full'] =
+        'Dialogue: 0,0:00:00.00,0:00:02.50,Dial-CN,,0,0,0,,小 钢 珠'
+    fire_prop('sub-text', '小 钢 珠')
+    fire_periodic(1)
+    check('geo-unknown-single-line-no-layout',
+        has_color() and layout_entry() == nil,
+        string.format('layout=%s ov=%s', tostring(layout_entry()),
+            table.concat(env.props['sub-ass-style-overrides'] or {}, ', ')))
+    -- 双行对白且 CN/JP 不同 Layer（layered）：原生紧贴，仍不写叠层
+    env.props['sub-text/ass-full'] =
+        'Dialogue: 1,0:00:02.80,0:00:05.90,Dial-CN,,0,0,0,,能不能别约在这里见面\n'
+        .. 'Dialogue: 0,0:00:02.80,0:00:05.90,Dial-JP,,0,0,0,,ここで会うのやめない'
+    fire_prop('sub-text', '能不能别约在这里见面\nここで会うのやめない')
+    fire_prop('sub-text', '')
+    fire_periodic(1)
+    check('geo-unknown-layered-no-layout',
+        has_color() and layout_entry() == nil,
+        string.format('layout=%s ov=%s', tostring(layout_entry()),
+            table.concat(env.props['sub-ass-style-overrides'] or {}, ', ')))
+    r71a()
+
+    -- ② 流媒体续播加载链（pt>1，首句尚未判定几何）：不写叠层
+    local r71b = fresh_script_env()
+    set_tracks(false)
+    env.props['sid'] = 1
+    env.props['sub-ass-override'] = 'scale'
+    env.props['path'] = 'http://127.0.0.1:11500/play/stream-07.mkv'
+    env.props['playback-time'] = 5.24
+    env.props['sub-text'] = ''
+    env.props['sub-ass-extradata'] = HDR71
+    load_script()
+    env.events['file-loaded']()
+    check('geo-unknown-resume-load-no-layout',
+        layout_entry() == nil,
+        table.concat(env.props['sub-ass-style-overrides'] or {}, ', '))
+    -- 同 Layer 双行（非 layered）：natural=true → 无叠层；再切中文在前
+    -- （natural=false）→ 几何已判定，才允许写叠层（保留旧行为）
+    env.props['sub-text/ass-full'] =
+        'Dialogue: 0,0:00:05.30,0:00:06.00,Dial-CN,,0,0,0,,吵得要命\n'
+        .. 'Dialogue: 0,0:00:05.30,0:00:06.00,Dial-JP,,0,0,0,,うるさいし'
+    fire_prop('sub-text', 'うるさいし\n吵得要命')
+    fire_prop('sub-text', '')
+    fire_periodic(1)
+    check('geo-known-natural-no-layout',
+        margin_entry() == nil,
+        table.concat(env.props['sub-ass-style-overrides'] or {}, ', '))
+    fire_prop('sub-text', '吵得要命\nうるさいし')
+    fire_prop('sub-text', '')
+    fire_periodic(1)
+    check('geo-known-same-layer-writes-layout',
+        layout_entry() ~= nil,
+        table.concat(env.props['sub-ass-style-overrides'] or {}, ', '))
+    r71b()
+end)()
+
 for _, r in ipairs(restore50) do r() end
 restore51(); restore49(); restore48()
 restore13(); restore14()

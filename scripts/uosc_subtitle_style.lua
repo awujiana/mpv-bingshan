@@ -1,5 +1,5 @@
 ---- uosc_subtitle_style.lua —— 内封字幕样式快速切换（uosc 菜单）
--- @version: 1.0.27
+-- @version: 1.0.28
 -- ⚠ 上面这行版本标记由 script-modules/updater.lua 读取，用来判定本地版本：
 --   本地 >= 远端时不更新、绝不降级。改动功能时请同步递增版本号，否则
 --   自更新会认为本地仍是旧版（或误判成同版本反复「已更新」）。
@@ -929,7 +929,9 @@ end
 -- 丢弃挂起值（换文件：新文件的加载链会全量重算）
 function runtime.style_list_reset()
     runtime.style_list_pending = nil
-    runtime.single_geometry_unknown = false
+    -- v1.0.28：流媒体新文件在首句判定几何（layered / natural / 双行）之前
+    -- 不写叠层（本地文件保留原行为：加载链即写叠层）
+    runtime.single_geometry_unknown = runtime.style_list_stream()
     runtime.non_dialogue_wait = 0
     runtime.early_preapplied = false
     runtime.initial_sid_resolved = false
@@ -4136,9 +4138,10 @@ end
 -- 只在行数变大时更新，重复触发无害；字号基准始终只取最下面一行。
 local function ass_note_text(val)
     if type(val) ~= 'string' or val == '' then return end
-    -- v1.0.25：首句已到，ASS 头预判期的「几何未知」状态解除，后续按
-    -- layered / natural 判据决定是否写单语样式布局键
-    runtime.single_geometry_unknown = false
+    -- v1.0.28：几何未知窗口延长到真正判定出 layered / natural（或双行文本）
+    -- 为止。首句若是单行（如片头屏幕字「小 钢 珠」/ 单语短句），此时仍无法
+    -- 判定 CN/JP 排版，绝不能提前写 MarginV / JP.Fontsize 叠层——否则会先
+    -- 显示「长上下间距 + 缩小日文」，等双行对白到达再撤销（用户截图复现）。
     if bilingual_text_seen(val) then preserve_bilingual_now() end
     -- 从 sub-text/ass-full 的原始 Dialogue 行判断中文/日文事件 Layer 是否不同：
     -- 不同 Layer 时 libass 不做碰撞重排，原生 MarginV 已是字幕组设计好的紧贴
@@ -4177,6 +4180,7 @@ local function ass_note_text(val)
             if layered then
                 runtime.single_layered_native = true
                 runtime.single_natural_order = false
+                runtime.single_geometry_unknown = false
                 if bilingual_preserve then
                     apply_all(false)
                     nudge_reconfigure()
@@ -4200,6 +4204,9 @@ local function ass_note_text(val)
             end
         end
         if line_count >= 2 then
+            -- 拿到双行对白即完成几何判定（natural true/false 都算），此后按
+            -- layered / natural 结果决定是否写叠层
+            runtime.single_geometry_unknown = false
             local function has_kana(text)
                 return text:find('\227\129') or text:find('\227\130') or text:find('\227\131')
             end
@@ -4376,6 +4383,7 @@ local function reinspect_track()
     inspect_total = 0
     fad_skip_count = 0          -- 换轨后内容不同：淡入淡出连跳计数一并清零
     runtime.non_dialogue_wait = 0
+    runtime.single_geometry_unknown = true   -- v1.0.28：换轨后几何需重新判定
     sub_text_was_empty = true
     -- 内封像素采样要求「还没被我们的 force 白字覆盖」：切到新轨前先撤掉上一条轨
     -- 的自动预设（只清 auto=true，用户手动设的样式不动），否则 inspect_style
