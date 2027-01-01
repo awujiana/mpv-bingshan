@@ -4950,7 +4950,7 @@ end)()
     r61g()
 end)()
 
--- T62：前段 OP / 非对白字幕不锁死自动预设检测（v1.0.27）--------------------------------
+-- T70：前段 OP / ED / 非对白字幕不锁死自动预设检测（v1.0.27）------------------------------
 -- 片头 OP 歌词常是白字黑边、正片对白才是白字灰紫描边；若把 OP 当对白采样，
 -- inspect_done 会被置 true，正片对白出现后永不套用。
 ;(function()
@@ -5023,6 +5023,65 @@ end)()
             tostring(env.props['sub-outline-color']),
             table.concat(env.props['sub-ass-style-overrides'] or {}, ', ')))
     r62()
+
+    -- ② ED 歌词段（白字黑边）后有空档再接小剧场对白（灰紫）：ED 不锁死，小剧场套用
+    local ASS70ED = ASS62:gsub('Style: OP - CN', 'Style: ED - CN')
+    local r70b = fresh_script_env()
+    set_tracks(false)
+    env.props['sid'] = 1
+    env.props['sub-ass-override'] = 'scale'
+    env.props['sub-ass-extradata'] = ASS70ED
+    env.props['sub-text'] = 'ED lyric'
+    env.props['sub-text/ass-full'] =
+        'Dialogue: 0,0:00:00.50,0:00:03.50,ED - CN,,0,0,0,,ED lyric'
+    env.raw_shots = shots62({0xFF, 0xFF, 0xFF}, {0x00, 0x00, 0x00})
+    load_script()
+    env.events['file-loaded']()
+    flush_timers()
+    check('non-dialogue-ed-not-locked',
+        env.props['sub-color'] == nil and not has_color_entry(),
+        string.format('color=%s ov=%s', tostring(env.props['sub-color']),
+            table.concat(env.props['sub-ass-style-overrides'] or {}, ', ')))
+    fire_prop('sub-text', '')
+    env.raw_shots = shots62({0xFF, 0xFF, 0xFF}, {0x43, 0x42, 0x4A})
+    fire_prop('sub-text/ass-full',
+        'Dialogue: 0,0:00:05.00,0:00:07.50,Dial-CN,,0,0,0,,小剧场对白')
+    fire_prop('sub-text', '小剧场对白')
+    flush_timers()
+    check('ed-then-omake-applies-preset',
+        env.props['sub-color'] == '#FFFFFF'
+        and env.props['sub-outline-color'] == '#000000'
+        and has_color_entry(),
+        string.format('color=%s outline=%s ov=%s', tostring(env.props['sub-color']),
+            tostring(env.props['sub-outline-color']),
+            table.concat(env.props['sub-ass-style-overrides'] or {}, ', ')))
+    r70b()
+
+    -- ③ ED 与小剧场对白无空档紧接（非空 → 非空）：切换当帧即检测并套用
+    local r70c = fresh_script_env()
+    set_tracks(false)
+    env.props['sid'] = 1
+    env.props['sub-ass-override'] = 'scale'
+    env.props['sub-ass-extradata'] = ASS70ED
+    env.props['sub-text'] = 'ED lyric'
+    env.props['sub-text/ass-full'] =
+        'Dialogue: 0,0:00:00.50,0:00:04.50,ED - CN,,0,0,0,,ED lyric'
+    env.raw_shots = shots62({0xFF, 0xFF, 0xFF}, {0x00, 0x00, 0x00})
+    load_script()
+    env.events['file-loaded']()
+    flush_timers()
+    env.raw_shots = shots62({0xFF, 0xFF, 0xFF}, {0x43, 0x42, 0x4A})
+    fire_prop('sub-text/ass-full',
+        'Dialogue: 0,0:00:04.50,0:00:09.00,Dial-CN,,0,0,0,,小剧场对白')
+    fire_prop('sub-text', '小剧场对白')
+    check('ed-omake-nogap-applies-preset',
+        env.props['sub-color'] == '#FFFFFF'
+        and env.props['sub-outline-color'] == '#000000'
+        and has_color_entry(),
+        string.format('color=%s outline=%s ov=%s', tostring(env.props['sub-color']),
+            tostring(env.props['sub-outline-color']),
+            table.concat(env.props['sub-ass-style-overrides'] or {}, ', ')))
+    r70c()
 end)()
 
 for _, r in ipairs(restore50) do r() end
